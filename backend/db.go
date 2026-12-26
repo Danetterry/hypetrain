@@ -32,27 +32,7 @@ ALTER TABLE feeds ADD COLUMN IF NOT EXISTS source jsonb;
 ALTER TABLE feeds ADD COLUMN IF NOT EXISTS icon bytea, ADD COLUMN IF NOT EXISTS icon_checked_at timestamptz;
 ALTER TABLE feeds ADD COLUMN IF NOT EXISTS folder text NOT NULL DEFAULT '';
 
-CREATE TABLE IF NOT EXISTS feed_folders (path text PRIMARY KEY);
--- Materialize ancestors even if a feed is added directly to a deep path.
-CREATE OR REPLACE FUNCTION ensure_feed_folders(p text) RETURNS void LANGUAGE sql AS $$
- INSERT INTO feed_folders(path)
- SELECT array_to_string(parts[1:i], '/') FROM (SELECT string_to_array(p, '/') AS parts) t,
- generate_subscripts(parts, 1) AS i ON CONFLICT DO NOTHING;
-$$;
-CREATE OR REPLACE FUNCTION register_feed_folder() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
- PERFORM ensure_feed_folders(NEW.folder);
- RETURN NEW;
-END;
-$$;
-DROP TRIGGER IF EXISTS feed_folder_insert ON feeds;
-CREATE TRIGGER feed_folder_insert AFTER INSERT OR UPDATE OF folder ON feeds
- FOR EACH ROW WHEN (NEW.folder <> '') EXECUTE FUNCTION register_feed_folder();
--- Canonicalize old free-form labels before treating slashes as separators.
-UPDATE feeds SET folder = regexp_replace(btrim(folder, ' /'), ' *(/ *)+', '/', 'g')
- WHERE folder ~ '(^/|/$| /|/ |//)';
-SELECT ensure_feed_folders(folder) FROM (SELECT DISTINCT folder FROM feeds WHERE folder <> '') f;
-
+` + folderSchema + `
 CREATE TABLE IF NOT EXISTS articles (
 	id           bigserial PRIMARY KEY,
 	feed_id      int REFERENCES feeds(id) ON DELETE CASCADE, -- NULL = built-in rated dataset
@@ -124,3 +104,29 @@ func migrate(ctx context.Context, db *pgxpool.Pool) error {
 	_, err := db.Exec(ctx, schema)
 	return err
 }
+
+const folderSchema = `
+CREATE TABLE IF NOT EXISTS feed_folders (path text PRIMARY KEY);
+-- NULL preserves the default path order until siblings are rearranged.
+ALTER TABLE feed_folders ADD COLUMN IF NOT EXISTS sort_index bigint;
+-- Materialize ancestors even if a feed is added directly to a deep path.
+CREATE OR REPLACE FUNCTION ensure_feed_folders(p text) RETURNS void LANGUAGE sql AS $$
+ INSERT INTO feed_folders(path)
+ SELECT array_to_string(parts[1:i], '/') FROM (SELECT string_to_array(p, '/') AS parts) t,
+ generate_subscripts(parts, 1) AS i ON CONFLICT DO NOTHING;
+$$;
+CREATE OR REPLACE FUNCTION register_feed_folder() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ PERFORM ensure_feed_folders(NEW.folder);
+ RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS feed_folder_insert ON feeds;
+CREATE TRIGGER feed_folder_insert AFTER INSERT OR UPDATE OF folder ON feeds
+ FOR EACH ROW WHEN (NEW.folder <> '') EXECUTE FUNCTION register_feed_folder();
+-- Canonicalize old free-form labels before treating slashes as separators.
+UPDATE feeds SET folder = regexp_replace(btrim(folder, ' /'), ' *(/ *)+', '/', 'g')
+ WHERE folder ~ '(^/|/$| /|/ |//)';
+SELECT ensure_feed_folders(folder) FROM (SELECT DISTINCT folder FROM feeds WHERE folder <> '') f;
+
+`

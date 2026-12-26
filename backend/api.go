@@ -253,9 +253,15 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 	})
 
 	mux.HandleFunc("GET /api/folders", func(w http.ResponseWriter, r *http.Request) {
-		rows, _ := db.Query(r.Context(), `SELECT path FROM feed_folders ORDER BY path`)
-		folders, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		reply(w, folders, err)
+		tree, err := readFolderTree(r.Context(), db)
+		if r.URL.Query().Has("tree") {
+			reply(w, tree, err)
+		} else {
+			reply(w, tree.Paths, err)
+		}
+	})
+	mux.HandleFunc("PUT /api/folders", func(w http.ResponseWriter, r *http.Request) {
+		handleMoveFolder(w, r, db)
 	})
 	changeFolder := func(w http.ResponseWriter, r *http.Request) {
 		var body struct {

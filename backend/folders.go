@@ -12,7 +12,7 @@ import (
 
 var (
 	errFolderConflict = errors.New("Папка с таким названием уже есть на этом уровне")
-	errFolderLength   = errors.New("После переименования путь к одной из подпапок станет длиннее 512 символов")
+	errFolderLength   = errors.New("Путь к папке или её подпапке станет длиннее 512 символов")
 )
 
 // Rename a whole branch, including empty descendants. Feed writes also register
@@ -23,34 +23,38 @@ func renameFolder(ctx context.Context, db *pgxpool.Pool, path, name string) erro
 		if _, err := tx.Exec(ctx, `LOCK TABLE feeds, feed_folders IN SHARE ROW EXCLUSIVE MODE`); err != nil {
 			return err
 		}
-		var exists, conflict, tooLong bool
-		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM feed_folders WHERE path=$1),
+		return relocateBranch(ctx, tx, path, target)
+	})
+}
+
+func relocateBranch(ctx context.Context, tx pgx.Tx, path, target string) error {
+	var exists, conflict, tooLong bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM feed_folders WHERE path=$1),
    EXISTS(SELECT FROM feed_folders WHERE path=$2),
    EXISTS(SELECT FROM feed_folders WHERE (path=$1 OR starts_with(path,$1 || '/'))
      AND length(path)-length($1)+length($2)>512)`, path, target).Scan(&exists, &conflict, &tooLong)
-		if err != nil {
-			return err
-		}
-		if !exists {
-			return pgx.ErrNoRows
-		}
-		if target == path {
-			return nil
-		}
-		if conflict {
-			return errFolderConflict
-		}
-		if tooLong {
-			return errFolderLength
-		}
-		if _, err = tx.Exec(ctx, `UPDATE feed_folders SET path=$2 || substr(path,length($1)+1)
-   WHERE path=$1 OR starts_with(path,$1 || '/')`, path, target); err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `UPDATE feeds SET folder=$2 || substr(folder,length($1)+1)
-   WHERE folder=$1 OR starts_with(folder,$1 || '/')`, path, target)
+	if err != nil {
 		return err
-	})
+	}
+	if !exists {
+		return pgx.ErrNoRows
+	}
+	if target == path {
+		return nil
+	}
+	if conflict {
+		return errFolderConflict
+	}
+	if tooLong {
+		return errFolderLength
+	}
+	if _, err = tx.Exec(ctx, `UPDATE feed_folders SET path=$2 || substr(path,length($1)+1)
+   WHERE path=$1 OR starts_with(path,$1 || '/')`, path, target); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE feeds SET folder=$2 || substr(folder,length($1)+1)
+   WHERE folder=$1 OR starts_with(folder,$1 || '/')`, path, target)
+	return err
 }
 
 func handleRenameFolder(w http.ResponseWriter, r *http.Request, db *pgxpool.Pool, path, name string) {
