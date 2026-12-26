@@ -333,3 +333,44 @@ func TestMarkdownSources(t *testing.T) {
 		t.Fatal(result, err)
 	}
 }
+
+func TestSyndicationFullText(t *testing.T) {
+	base, _ := url.Parse("https://example.org/feed")
+	data := []byte(`<rss version="2.0" xmlns:rbc_news="https://www.rbc.ru" xmlns:press="https://example.org/press" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+	<channel><title>РБК</title>
+	<item><guid>1</guid><description>Анонс</description><rbc_news:anons>Анонс</rbc_news:anons>
+	<rbc_news:full-text><![CDATA[
+Первый абзац.
+
+Второй абзац.]]></rbc_news:full-text></item>
+	<item><guid>2</guid><description>Описание</description><rbc_news:full-text>  </rbc_news:full-text></item>
+	<item><guid>3</guid><content:encoded><![CDATA[<p>Статья</p>]]></content:encoded>
+	<rbc_news:full-text>Текст</rbc_news:full-text></item>
+	<item><guid>4</guid><description>Анонс</description>
+	<press:full-text><![CDATA[<p>Материал</p>]]></press:full-text></item>
+	<item><guid>5</guid><description>Анонс</description><full-text>Без префикса</full-text></item>
+	<item><guid>6</guid><press:fullText>Другой регистр</press:fullText></item>
+	<item><guid>7</guid><full_text>Подчёркивание</full_text></item>
+	</channel></rss>`)
+	result, err := readSyndication(data, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []struct{ text, html string }{
+		{text: "Первый абзац.\n\nВторой абзац."},
+		{text: "Описание"},
+		{html: "<p>Статья</p>"},
+		{html: "<p>Материал</p>"},
+		{text: "Без префикса"},
+		{text: "Другой регистр"},
+		{text: "Подчёркивание"},
+	}
+	if len(result.Items) != len(want) {
+		t.Fatalf("got %d items, want %d", len(result.Items), len(want))
+	}
+	for i, item := range result.Items {
+		if item.ContentHTML != want[i].html || item.ContentText != want[i].text {
+			t.Errorf("item %d: HTML %q, text %q, want %+v", i+1, item.ContentHTML, item.ContentText, want[i])
+		}
+	}
+}

@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -295,6 +297,28 @@ func (t *jsonTranslator) Translate(raw any) (*gofeed.Feed, error) {
 	return feed, err
 }
 
+func syndicationContent(entry *gofeed.Item) string {
+	if strings.TrimSpace(entry.Content) != "" {
+		return entry.Content
+	}
+	// Publishers use different namespaces for full text. Keep the choice
+	// stable when several extensions provide the same field.
+	namespaces := slices.Sorted(maps.Keys(entry.Extensions))
+	for _, name := range []string{"full-text", "fulltext", "full_text", "fullText"} {
+		if text := strings.TrimSpace(entry.Custom[name]); text != "" {
+			return text
+		}
+		for _, ns := range namespaces {
+			for _, field := range entry.Extensions[ns][name] {
+				if text := strings.TrimSpace(field.Value); text != "" {
+					return text
+				}
+			}
+		}
+	}
+	return entry.Description
+}
+
 func readSyndication(data []byte, base *url.URL) (sourceResult, error) {
 	var result sourceResult
 	parser := gofeed.NewParser()
@@ -313,7 +337,7 @@ func readSyndication(data []byte, base *url.URL) (sourceResult, error) {
 		result.icons.Icon = absolute(base, f.Image.URL)
 	}
 	for i, entry := range f.Items {
-		it := Item{URL: absolute(base, entry.Link), Title: stripHTML(entry.Title), ContentHTML: cmp.Or(entry.Content, entry.Description)}
+		it := Item{URL: absolute(base, entry.Link), Title: stripHTML(entry.Title), ContentHTML: syndicationContent(entry)}
 		if (f.FeedType == "json" && translator.textOnly[i]) || (f.FeedType != "json" && !tagRe.MatchString(it.ContentHTML)) {
 			it.ContentText, it.ContentHTML = it.ContentHTML, ""
 		}
