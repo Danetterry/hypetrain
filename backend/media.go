@@ -56,7 +56,10 @@ func (m *mediaCache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	name := filepath.Join(m.dir, fmt.Sprintf("%x.media", sha256.Sum256([]byte(raw))))
+	// The same URL can yield different bytes via different feed routes.
+	// Scope both on-disk hits and in-flight downloads like the browser URL.
+	key := strconv.Itoa(feedID) + "\x00" + raw
+	name := filepath.Join(m.dir, fmt.Sprintf("%x.media", sha256.Sum256([]byte(key))))
 	_, err, _ = m.loads.Do(name, func() (any, error) {
 		if info, err := os.Stat(name); err == nil && time.Since(info.ModTime()) < mediaLifetime {
 			return nil, nil

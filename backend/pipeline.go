@@ -238,11 +238,11 @@ func readFeed(ctx context.Context, rsshub, route string, source *Source) (source
 	if err != nil {
 		return sourceResult{}, nil, err
 	}
-	data, _, _, err := legacy.fetchFeed(ctx, c, address)
+	payload, err := legacy.fetchFeed(ctx, c, address)
 	if err != nil {
 		return sourceResult{}, nil, err
 	}
-	if json.Unmarshal(data, &feed) != nil || feed.Items == nil {
+	if json.Unmarshal(payload.data, &feed) != nil || feed.Items == nil {
 		return sourceResult{}, nil, errors.New("RSSHub не вернул JSON Feed")
 	}
 	items := make([]Item, len(feed.Items))

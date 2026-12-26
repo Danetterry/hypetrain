@@ -13,9 +13,16 @@ import (
 	"time"
 )
 
+type feedPayload struct {
+	data   []byte
+	base   *url.URL
+	mime   string
+	bridge sourceResult
+}
+
 // Only primary GETs are retried. Enrichment, icons and the Reddit archive
 // have independent budgets. Never change the requested route on a retry.
-func (s Source) fetchFeed(ctx context.Context, c *http.Client, address string) ([]byte, *url.URL, string, error) {
+func (s Source) fetchFeed(ctx context.Context, c *http.Client, address string) (feedPayload, error) {
 	if s.Kind == "hub" || s.Kind == "bridge" {
 		// The internal adapter client must not follow a redirect to the public
 		// site directly (which would also lose the selected transport).
@@ -33,20 +40,24 @@ func (s Source) fetchFeed(ctx context.Context, c *http.Client, address string) (
 		attemptCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		data, base, mime, err := downloadSource(attemptCtx, c, address)
 		cancel()
+		payload := feedPayload{data: data, base: base, mime: mime}
+		if err == nil && s.Kind == "bridge" {
+			payload.bridge, err = readBridge(data, base)
+		}
 		if err == nil {
-			return data, base, mime, nil
+			return payload, nil
 		}
 		if ctx.Err() != nil {
-			return nil, nil, "", s.feedError(address, ctx.Err())
+			return feedPayload{}, s.feedError(address, ctx.Err())
 		}
 		const pause = 750 * time.Millisecond
 		deadline, limited := ctx.Deadline()
 		if attempt > 0 || !retryFeed(err) || (limited && time.Until(deadline) < pause+time.Second) {
-			return nil, nil, "", s.feedError(address, err)
+			return feedPayload{}, s.feedError(address, err)
 		}
 		select {
 		case <-ctx.Done():
-			return nil, nil, "", s.feedError(address, ctx.Err())
+			return feedPayload{}, s.feedError(address, ctx.Err())
 		case <-time.After(pause):
 		}
 	}

@@ -126,7 +126,7 @@ func TestNoRetryOrRedirectOutsideAdapter(t *testing.T) {
 			}
 			return resp, nil
 		})}
-		_, _, _, err := (Source{Kind: "hub", Proxy: "xray"}).fetchFeed(t.Context(), c, "http://rsshub-xray:1200/test")
+		_, err := (Source{Kind: "hub", Proxy: "xray"}).fetchFeed(t.Context(), c, "http://rsshub-xray:1200/test")
 		if err == nil || calls != 1 {
 			t.Fatal(status, err, calls)
 		}
@@ -141,12 +141,12 @@ func TestFeedRetryBudget(t *testing.T) {
 		calls++
 		return fixtureResponse(r, 503, ""), nil
 	})}
-	_, _, _, err := (Source{}).fetchFeed(ctx, c, "https://example.org")
+	_, err := (Source{}).fetchFeed(ctx, c, "https://example.org")
 	if err == nil || calls != 1 {
 		t.Fatal(err, calls)
 	}
 	cancel()
-	_, _, _, err = (Source{}).fetchFeed(ctx, c, "https://example.org")
+	_, err = (Source{}).fetchFeed(ctx, c, "https://example.org")
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestAdapterDNSBeforeOptionalProfiles(t *testing.T) {
 	for _, service := range []string{"rsshub-xray", "rss-bridge-xray", "rsshub-proxy", "rss-bridge-proxy"} {
 		mode, ok := resolveAdapter(t.Context(), "172.19.0.8:4532", func(ctx context.Context, network, name string) ([]net.IP, error) {
 			if _, bounded := ctx.Deadline(); !bounded || strings.HasSuffix(name, "-direct") || strings.HasSuffix(name, "-tor") {
-				t.Fatal(name)
+				t.Error(name)
 			}
 			if name == service {
 				return []net.IP{net.ParseIP("172.19.0.8")}, nil
@@ -228,5 +228,61 @@ func TestXraySOCKSFeedRetry(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
+	}
+}
+
+func TestAdapterDNSStalledPeer(t *testing.T) {
+	for _, tc := range []struct{ unavailable, service, mode string }{
+		{"rsshub", "rss-bridge-xray", "xray"},
+		{"rsshub-direct", "rsshub-tor", "tor"},
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		mode, ok := resolveAdapter(ctx, "172.20.0.3:61000", func(ctx context.Context, network, name string) ([]net.IP, error) {
+			switch name {
+			case tc.unavailable:
+				<-ctx.Done()
+				return nil, ctx.Err()
+			case tc.service:
+				return []net.IP{net.ParseIP("172.20.0.3")}, nil
+			default:
+				return nil, &net.DNSError{IsNotFound: true}
+			}
+		})
+		cancel()
+		if !ok || mode != tc.mode {
+			t.Errorf("%s prevented resolving %s", tc.unavailable, tc.service)
+		}
+	}
+}
+
+func TestBridgeEmbedded503Retry(t *testing.T) {
+	for _, firstStatus := range []int{200, 502} {
+		calls := 0
+		mockAdapter(t, func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host != "rss-bridge-xray" {
+				t.Fatal(r.URL)
+			}
+			calls++
+			status := 200
+			body := "Bridge returned error 503! (20800)"
+			if calls == 1 {
+				status = firstStatus
+			}
+			if calls == 2 && firstStatus == 200 {
+				body = "Recovered"
+			}
+			return fixtureResponse(r, status, `<feed xmlns="http://www.w3.org/2005/Atom"><title>Test</title><entry><id>x</id><title>`+body+`</title></entry></feed>`), nil
+		})
+		s := Source{Kind: "bridge", Bridge: "TestBridge", Proxy: "xray"}
+		result, _, err := readFeed(t.Context(), "", "", &s)
+		if calls != 2 {
+			t.Errorf("got %d attempts", calls)
+		}
+		if firstStatus == 200 && (err != nil || len(result.Items) != 1 || result.Items[0].Title != "Recovered") {
+			t.Errorf("did not recover: %v", err)
+		}
+		if firstStatus == 502 && (err == nil || !strings.Contains(err.Error(), "503")) {
+			t.Errorf("expected final 503, got %v", err)
+		}
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -451,15 +452,44 @@ func matchesWords(words, text string) bool {
 	}
 	return false
 }
+
+// RSS-Bridge can return an error entry in Atom with HTTP 200. Decode it
+// inside the same retry budget used for actual gateway errors.
+func readBridge(data []byte, base *url.URL) (sourceResult, error) {
+	result, err := readSyndication(data, base)
+	if err != nil {
+		return sourceResult{}, errors.New("RSS-Bridge не вернул RSS, Atom или JSON Feed")
+	}
+	for _, it := range result.Items {
+		if m := bridgeFailure.FindStringSubmatch(strings.TrimSpace(it.Title)); m != nil {
+			switch m[1] {
+			case "502", "503", "504":
+				status, _ := strconv.Atoi(m[1])
+				return sourceResult{}, &sourceHTTPError{status: status}
+			case "302":
+				return sourceResult{}, errors.New("RSS-Bridge: сайт перенаправил запрос (HTTP 302). Адаптер не получил публикации. Проверьте источник через другое подключение или выберите другой способ получения.")
+			}
+			return sourceResult{}, fmt.Errorf("RSS-Bridge не получил публикации: ошибка %s. Проверьте параметры адаптера и доступ к сайту.", m[1])
+		}
+	}
+
+	result.Title = cmp.Or(result.Title, base.Hostname())
+	return result, nil
+}
+
 func (s Source) readPrimary(ctx context.Context, hub string) (sourceResult, error) {
 	address, c, err := s.endpoint(hub)
 	if err != nil {
 		return sourceResult{}, err
 	}
-	data, base, mime, err := s.fetchFeed(ctx, c, address)
+	payload, err := s.fetchFeed(ctx, c, address)
 	if err != nil {
 		return sourceResult{}, err
 	}
+	if s.Kind == "bridge" {
+		return payload.bridge, nil
+	}
+	data, base, mime := payload.data, payload.base, payload.mime
 	var result sourceResult
 	if s.Kind == "json" {
 		result, err = readJSONList(data, base, s)
@@ -481,17 +511,7 @@ func (s Source) readPrimary(ctx context.Context, hub string) (sourceResult, erro
 	} else if err != nil {
 		return result, errors.New("ответ не похож на RSS, Atom или JSON Feed. Проверьте адрес или выберите HTML")
 	}
-	if s.Kind == "bridge" {
-		for _, it := range result.Items {
-			if m := bridgeFailure.FindStringSubmatch(strings.TrimSpace(it.Title)); m != nil {
-				if m[1] == "302" {
-					return sourceResult{}, errors.New("RSS-Bridge: сайт перенаправил запрос (HTTP 302). Адаптер не получил публикации. Проверьте источник через другое подключение или выберите другой способ получения.")
-				}
-				return sourceResult{}, fmt.Errorf("RSS-Bridge не получил публикации: ошибка %s. Проверьте параметры адаптера и доступ к сайту.", m[1])
-			}
-		}
-	}
-	if s.Kind != "hub" && s.Kind != "bridge" && result.icons.Home == "" {
+	if s.Kind != "hub" && result.icons.Home == "" {
 		result.icons.Home = absolute(base, "/")
 	}
 	result.Title = cmp.Or(result.Title, base.Hostname())

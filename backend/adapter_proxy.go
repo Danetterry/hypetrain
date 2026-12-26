@@ -7,11 +7,16 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"slices"
 	"strings"
 	"time"
 )
 
-var adapterModes = []string{"", "xray", "proxy", "direct", "tor"}
+var (
+	coreModes     = []string{"", "xray", "proxy"}
+	optionalModes = []string{"direct", "tor"}
+	adapterModes  = slices.Concat(coreModes, optionalModes)
+)
 
 // Only the Compose adapters can use this listener. Never register it on
 // the application mux or publish its port. Adapter-specific env overrides
@@ -29,23 +34,48 @@ func resolveAdapter(ctx context.Context, source string, lookup func(context.Cont
 	if ip == nil || !ip.IsPrivate() {
 		return "", false
 	}
-	// Resolve the always-on services first. Missing optional profiles can
-	// take multiple DNS timeouts and must not delay Xray requests.
+	// Do not wait for a slow sibling before looking up the selected adapter.
+	// Skip optional profile DNS entirely on a core match, but reserve half
+	// the deadline for optional adapters if a core service is missing.
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	for _, mode := range adapterModes {
-		for _, name := range []string{"rsshub", "rss-bridge"} {
+	deadline, _ := ctx.Deadline()
+	first, stop := context.WithTimeout(ctx, time.Until(deadline)/2)
+	mode, ok := matchAdapter(first, ip, coreModes, lookup)
+	stop()
+	if ok {
+		return mode, true
+	}
+	return matchAdapter(ctx, ip, optionalModes, lookup)
+}
+
+func matchAdapter(ctx context.Context, ip net.IP, modes []string, lookup func(context.Context, string, string) ([]net.IP, error)) (string, bool) {
+	if ctx.Err() != nil {
+		return "", false
+	}
+	type result struct {
+		mode  string
+		match bool
+	}
+	results := make(chan result, 2*len(modes))
+	for _, mode := range modes {
+		for _, service := range []string{"rsshub", "rss-bridge"} {
 			if mode != "" {
-				name += "-" + mode
+				service += "-" + mode
 			}
-			if ctx.Err() != nil {
-				return "", false
-			}
-			addrs, _ := lookup(ctx, "ip", name)
-			for _, addr := range addrs {
-				if addr.Equal(ip) {
-					return mode, true
-				}
+			go func() {
+				addrs, err := lookup(ctx, "ip", service)
+				results <- result{mode, err == nil && slices.ContainsFunc(addrs, ip.Equal)}
+			}()
+		}
+	}
+	for range cap(results) {
+		select {
+		case <-ctx.Done():
+			return "", false
+		case r := <-results:
+			if r.match {
+				return r.mode, true
 			}
 		}
 	}

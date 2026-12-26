@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -68,5 +69,26 @@ func TestMediaDefaultRoute(t *testing.T) {
 	handler.ServeHTTP(w, httptest.NewRequest("GET", "/api/media?url="+url.QueryEscape(origin.URL+"/photo.jpg"), nil))
 	if w.Code != 200 || w.Body.String() != "image" {
 		t.Fatal(w)
+	}
+}
+
+func TestMediaCacheIsolatedByFeed(t *testing.T) {
+	cache := newMediaCache(t.TempDir(), func(ctx context.Context, id int) (*http.Client, error) {
+		if id == 3 {
+			return nil, context.Canceled
+		}
+		return &http.Client{Transport: archiveTransport(func(r *http.Request) (*http.Response, error) {
+			resp := fixtureResponse(r, 200, fmt.Sprint(id))
+			resp.Header.Set("Content-Type", "image/png")
+			return resp, nil
+		})}, nil
+	})
+	for _, tc := range []struct{ id, status int }{{1, 200}, {2, 200}, {3, 502}, {1, 200}} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", fmt.Sprintf("/api/media?url=https://example.org/photo&feed_id=%d", tc.id), nil)
+		cache.ServeHTTP(w, req)
+		if w.Code != tc.status || tc.status == 200 && w.Body.String() != fmt.Sprint(tc.id) {
+			t.Errorf("feed %d: got %d %q", tc.id, w.Code, w.Body.String())
+		}
 	}
 }
