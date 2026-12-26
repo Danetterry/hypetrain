@@ -213,7 +213,11 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 		if !ok {
 			return
 		}
-		rows, _ := db.Query(r.Context(), articleSelect+`WHERE a.id = $1`, id)
+		rows, err := db.Query(r.Context(), articleSelect+`WHERE a.id = $1`, id)
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
 		a, err := pgx.CollectOneRow(rows, pgx.RowToStructByPos[Article])
 		if errors.Is(err, pgx.ErrNoRows) {
 			http.NotFound(w, r)
@@ -223,7 +227,7 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 			reply(w, nil, err)
 			return
 		}
-		item, err := st.Get(r.Context(), a.GUID)
+		item, err := st.articleBody(r.Context(), a)
 		reply(w, map[string]any{"article": a, "item": json.RawMessage(item)}, err)
 	})
 

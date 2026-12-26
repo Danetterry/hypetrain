@@ -15,6 +15,7 @@ import (
 type Store struct {
 	c      *minio.Client
 	bucket string
+	reader articleCache
 }
 
 func newStore(ctx context.Context, endpoint, user, pass, bucket string) (*Store, error) {
@@ -31,7 +32,7 @@ func newStore(ctx context.Context, endpoint, user, pass, bucket string) (*Store,
 			return nil, err
 		}
 	}
-	return &Store{c, bucket}, nil
+	return &Store{c: c, bucket: bucket}, nil
 }
 
 func objectKey(guid string) string {
@@ -42,7 +43,16 @@ func objectKey(guid string) string {
 func (s *Store) Put(ctx context.Context, guid string, raw []byte) error {
 	_, err := s.c.PutObject(ctx, s.bucket, objectKey(guid), bytes.NewReader(raw), int64(len(raw)),
 		minio.PutObjectOptions{ContentType: "application/json"})
+	if err == nil {
+		s.reader.invalidate(objectKey(guid))
+	}
 	return err
+}
+
+func (s *Store) articleBody(ctx context.Context, a Article) ([]byte, error) {
+	return s.reader.get(ctx, objectKey(a.GUID), a.ID, func() ([]byte, error) {
+		return s.Get(ctx, a.GUID)
+	})
 }
 
 func (s *Store) Get(ctx context.Context, guid string) ([]byte, error) {
