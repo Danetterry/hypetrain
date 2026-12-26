@@ -4,7 +4,6 @@
   import fonts from './gauge.css?inline';
 
   let { item, title, dark, url, feedId } = $props();
-  const esc = (text = '') => text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
   function renderText(text, url) {
     const md = new MarkdownIt({ html: false, breaks: true, linkify: true });
     // Resolve relative links against the article, never the local app.
@@ -20,7 +19,14 @@
   $effect(() => syncTheme(frame, dark));
   const base = $derived(item?.url || url);
   const content = $derived(cacheMedia(item?.content_html || renderText(item?.content_text || '', base), base, feedId));
-  const doc = $derived(`<!doctype html><html lang="ru"><head><base target="_blank"><style>
+  let main = $state.raw();
+  $effect(() => {
+    if (main) main.firstElementChild.textContent = title;
+  });
+  $effect(() => {
+    if (main) main.lastElementChild.replaceChildren(main.ownerDocument.importNode(content, true));
+  });
+  const doc = `<!doctype html><html lang="ru"><head><base target="_blank"><style>
     ${fonts}
     html{background:#f2f3f4;color:#111;color-scheme:light}
     html.dark{background:#151618;color:#eceeef;color-scheme:dark}
@@ -37,15 +43,21 @@
     pre,table{display:block;overflow:auto}pre{font-size:14px;padding:12px;background:#8882}
     blockquote{border-left:2px solid #888;padding-left:16px}
     @media(max-width:450px){body{font-size:17px}}
-  </style></head><body><main><h1>${esc(title)}</h1>${content}</main></body></html>`);
+  </style></head><body><main><h1></h1><div></div></main></body></html>`;
+
+  // Only the empty shell participates in iframe load. Insert inert, rewritten
+  // nodes directly into the sandbox, then grow the frame as media arrives.
   function fit(frame) {
     let observer;
     frame.onload = () => {
       observer?.disconnect();
+      main = frame.contentDocument?.querySelector('main');
+      if (!main) return;
       syncTheme(frame, dark);
-      const body = frame.contentDocument.body;
-      observer = new ResizeObserver(() => (frame.style.height = Math.ceil(body.getBoundingClientRect().height) + 'px'));
-      observer.observe(body);
+      observer = new ResizeObserver(([entry]) => {
+        frame.style.height = Math.ceil(entry.target.getBoundingClientRect().height) + 'px';
+      });
+      observer.observe(main);
     };
     return {
       destroy() {

@@ -110,6 +110,7 @@ const folders = new Set();
 const snapshot = () => ({ paths: [...folders], revision: JSON.stringify([...folders]) });
 let failMove = false;
 let createdFeed, lastPreview, lastProxy;
+let holdPhoto, holdArticle, detailRequests = 0;
 let feedProxy = { mode: 'auto', setting: 'proxy', fixed: 2, list: true, listed: 128, result: 'ok', managed_tor: true, managed_xray: true, adapters: true };
 await page.route('**/api/**', async (r) => {
   const [key, id, action] = new URL(r.request().url()).pathname.split('/').slice(2);
@@ -165,7 +166,13 @@ await page.route('**/api/**', async (r) => {
       },
     });
   }
-  if (key === 'media') return r.fulfill({ status: 204 });
+  if (key === 'media') {
+    if (holdPhoto) {
+      await holdPhoto;
+      return r.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400"></svg>' });
+    }
+    return r.fulfill({ status: 204 });
+  }
   if (key === 'folders') {
     if (r.request().method() === 'GET') return r.fulfill({ json: snapshot() });
     if (r.request().method() === 'PUT') {
@@ -231,6 +238,10 @@ await page.route('**/api/**', async (r) => {
   }
   if (key === 'settings' && r.request().method() === 'PUT') Object.assign(settings, r.request().postDataJSON());
   if (key === 'articles' && id) {
+    if (id === '1' && holdArticle) {
+      detailRequests++;
+      await holdArticle;
+    }
     if (id === '0') await new Promise((r) => setTimeout(r, 450));
     return r.fulfill({
       json: {
@@ -356,9 +367,30 @@ try {
   );
   await page.reload();
   await page.locator('html[data-theme=dark]').waitFor();
-  await page.locator('.post').nth(1).click();
+  // Repeated clicks share the pending request. Switching cancels it.
+  let releaseArticle, releasePhoto;
+  holdArticle = new Promise(resolve => releaseArticle = resolve);
+  holdPhoto = new Promise(resolve => releasePhoto = resolve);
+  const canceled = page.waitForEvent('requestfailed', req => req.url().endsWith('/api/articles/1'));
+  await page.locator('.post').nth(1).dblclick();
+  const photo = page.waitForRequest('**/api/media?*');
   await page.locator('.post').nth(3).click();
-  await page.waitForTimeout(600);
+  await canceled;
+  releaseArticle();
+  holdArticle = null;
+  assert.equal(detailRequests, 1);
+  await photo;
+  // Text and dark theme must be usable while the image is still blocked.
+  await page.waitForFunction(() => {
+    const frame = document.querySelector('iframe');
+    const doc = frame?.contentDocument;
+    return frame?.offsetHeight > 100 && doc?.documentElement.classList.contains('dark') &&
+      doc.querySelector('strong')?.textContent === 'Важно' && !doc.querySelector('img').complete;
+  });
+  const initialHeight = await page.locator('iframe').evaluate(f => f.offsetHeight);
+  releasePhoto();
+  holdPhoto = null;
+  await page.waitForFunction(h => document.querySelector('iframe').offsetHeight > h + 300, initialHeight);
   assert.equal(await page.frameLocator('iframe').locator('h1').innerText(), articles[3].title);
   const doc = page.frameLocator('iframe');
   assert.equal(await doc.locator('h2').innerText(), 'Раздел');

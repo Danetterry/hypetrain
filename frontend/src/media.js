@@ -11,6 +11,8 @@ export function cacheMedia(html, base, feedId) {
       (feedId ? `&feed_id=${feedId}` : '') + fragment;
   }
   for (const el of template.content.querySelectorAll('img, video, audio, source')) {
+    if (el.localName === 'img') el.decoding = 'async';
+    if (el.localName === 'video' || el.localName === 'audio') el.preload = 'none';
     for (const attr of ['src', 'poster']) {
       const value = el.getAttribute(attr);
       if (value) el.setAttribute(attr, cached(value));
@@ -22,5 +24,5 @@ export function cacheMedia(html, base, feedId) {
         (_, sep, src) => sep + cached(src)));
     }
   }
-  return template.innerHTML;
+  return template.content;
 }

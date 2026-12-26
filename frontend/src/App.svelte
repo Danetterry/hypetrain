@@ -309,6 +309,7 @@
     return () => {
       clearInterval(interval);
       clearInterval(fast);
+      articleRequest?.abort();
       clearTimeout(flushTimer);
       document.removeEventListener('visibilitychange', visibility);
       clearTimeout(timer);
@@ -317,30 +318,39 @@
 
   let reader = $state();
   let opening = $state(null);
-  let request = 0;
+  let articleRequest;
   function closeReader() {
     autoOpened = true;
-    request++;
+    articleRequest?.abort();
+    articleRequest = null;
     opening = sel = preview = null;
   }
   async function open(id, fromDashboard = false) {
-    const version = ++request;
+    if (opening === id) return;
+    articleRequest?.abort();
+    const controller = new AbortController();
+    articleRequest = controller;
     const match = (fromDashboard ? articles : list).find((a) => a.id === id);
     const fromSession = !fromDashboard && tracking && match?.position ? slate : '';
     if (fromSession && online) track(id);
     opening = id;
     notice = error = '';
     try {
-      const data = await api('/articles/' + id);
-      if (version !== request) return;
+      const data = await api('/articles/' + id, {
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]),
+      });
+      if (controller.signal.aborted) return;
       sel = { ...data, article: match ?? data.article, fromSession };
       preview = null;
       popped = 0;
       if (reader) reader.scrollTop = 0;
     } catch (e) {
-      if (version === request) error = 'Не удалось открыть статью — ' + e.message;
+      if (!controller.signal.aborted) error = 'Не удалось открыть статью — ' + e.message;
     } finally {
-      if (version === request) opening = null;
+      if (articleRequest === controller) {
+        articleRequest = null;
+        opening = null;
+      }
     }
   }
   let autoOpened = $state(false);
@@ -835,7 +845,7 @@
             </button>
           </div>
           {#key a.id}
-            <div class="paper" in:fly={{ y: 18, duration: t(340), easing: cubicOut }}>
+            <div class="paper">
               <div class="byline">
                 <strong>{a.author || a.feed}</strong>
                 <span>{a.author && a.feed && a.feed !== a.author ? a.feed + ' · ' : ''}{date(a.published_at)}</span>
