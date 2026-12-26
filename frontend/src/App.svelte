@@ -242,7 +242,7 @@
           }
         },
       ],
-      ['Папки', '/folders', (data) => (paths = data ?? [])],
+      ['Папки', '/folders?tree=1', applyFolders],
       ['Фиды', '/feeds', (data) => (feeds = data ?? [])],
       ['Сервисы', '/health', (data) => (health = data)],
     ];
@@ -442,13 +442,24 @@
     ['rated', 'Мои оценки', (a) => a.user_rating != null, 'Посты, которые вы оценили'],
   ];
   let paths = $state([]);
+  let folderRevision = $state('');
+  function applyFolders(data) {
+    paths = data.paths ?? [];
+    folderRevision = data.revision ?? '';
+  }
+  async function reloadFolders() {
+    await load();
+    // A concurrent move can invalidate the selected path.
+    if (!failures['Папки'] && activePath && !paths.includes(activePath)) goSource('all');
+  }
   const tree = $derived(folderTree(paths, feeds));
   const folders = $derived(tree.paths);
   const activePath = $derived(typeof source === 'string' && source.startsWith('folder:') ? source.slice(7) : '');
   const activeFolder = $derived(activePath && tree.nodes.get(activePath));
-  function folderChanged(old, target, remap) {
+  function folderChanged(old, target, remap, savedTree) {
     if (old) {
-      paths = paths.map(remap);
+      if (savedTree) applyFolders(savedTree);
+      else paths = paths.map(remap);
       for (const feed of feeds) if (feed.folder) feed.folder = remap(feed.folder);
       if (activePath) source = 'folder:' + remap(activePath);
       addFeedForm?.renameFolder(remap);
@@ -456,6 +467,7 @@
       paths = [...paths, target];
       goSource('folder:' + target);
     }
+    if (!savedTree) folderRevision = '';
     load();
   }
   let addFeedForm = $state();
@@ -600,7 +612,7 @@
           <Icon name={icon} size={20} /><span class="flex-1">{label}</span><span class="num">{count(id)}</span>
         </button>
       {/each}
-      <FolderTree {tree} {activePath} selected={view === 'read' ? source : null} {loading}
+      <FolderTree {tree} revision={folderRevision} reload={reloadFolders} {activePath} selected={view === 'read' ? source : null} {loading}
         failed={failures['Фиды']} {goSource} {showAddFeed} {delFeed} {removeFolder} onChange={folderChanged} />
     </div>
     <div class="nav-foot">

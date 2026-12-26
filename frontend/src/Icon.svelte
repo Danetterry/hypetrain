@@ -1,4 +1,5 @@
 <script module>
+  import drive_file_move from '@material-symbols/svg-400/rounded/drive_file_move.svg?raw';
   import folder_open from '@material-symbols/svg-400/rounded/folder_open.svg?raw';
   import create_new_folder from '@material-symbols/svg-400/rounded/create_new_folder.svg?raw';
   import folder from '@material-symbols/svg-400/rounded/folder.svg?raw';
@@ -35,6 +36,7 @@
   import memory from '@material-symbols/svg-400/rounded/memory.svg?raw';
 
   const symbols = {
+    drive_file_move,
     edit,
     folder,
     folder_open,

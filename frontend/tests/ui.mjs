@@ -107,6 +107,8 @@ const settings = {
 };
 const map = articles.map((a, i) => ({ ...a, x: ((i * 7) % 26) / 26, y: ((i * 11) % 28) / 28, score: a.final_score }));
 const folders = new Set();
+const snapshot = () => ({ paths: [...folders], revision: JSON.stringify([...folders]) });
+let failMove = false;
 let createdFeed, lastPreview, lastProxy;
 let feedProxy = { mode: 'auto', setting: 'proxy', fixed: 2, list: true, listed: 128, result: 'ok', managed_tor: true, managed_xray: true, adapters: true };
 await page.route('**/api/**', async (r) => {
@@ -165,7 +167,22 @@ await page.route('**/api/**', async (r) => {
   }
   if (key === 'media') return r.fulfill({ status: 204 });
   if (key === 'folders') {
-    if (r.request().method() === 'GET') return r.fulfill({ json: [...folders] });
+    if (r.request().method() === 'GET') return r.fulfill({ json: snapshot() });
+    if (r.request().method() === 'PUT') {
+      const { path, parent, before, revision } = r.request().postDataJSON();
+      if (failMove || revision !== snapshot().revision)
+        return r.fulfill({ status: 409, body: 'Дерево папок изменилось' });
+      const target = (parent ? parent + '/' : '') + path.split('/').at(-1);
+      const inside = (p) => p === path || p?.startsWith(path + '/');
+      const replace = (p) => inside(p) ? target + p.slice(path.length) : p;
+      const branch = [...folders].filter(inside).map(replace);
+      const rest = [...folders].filter((p) => !inside(p));
+      rest.splice(before ? rest.indexOf(before) : rest.length, 0, ...branch);
+      folders.clear();
+      for (const p of rest) folders.add(p);
+      for (const f of feeds) f.folder = replace(f.folder);
+      return r.fulfill({ json: snapshot() });
+    }
     const { path, name } = r.request().postDataJSON();
     if (r.request().method() === 'PATCH') {
       const target = path.slice(0, path.lastIndexOf('/') + 1) + name;
@@ -672,6 +689,7 @@ try {
   const dev = tech + '/Разработка';
   const leaf = dev + '/Практика';
   const folderButton = (path) => page.locator('nav').getByTitle(path, { exact: true });
+  ['Дизайн', 'Наука', tech, dev, leaf].forEach((path) => folders.add(path));
   [dev, 'Наука', tech, 'Дизайн', leaf].forEach((path, i) => { feeds[i].folder = path; });
   await page.setViewportSize({ width: 1520, height: 1020 });
   await page.reload();
@@ -733,10 +751,57 @@ try {
   assert.equal(await folderButton(renamed).getAttribute('aria-current'), 'page');
   await page.locator('.folder-crumbs').getByText('Инженерия').click();
   await page.waitForFunction(() => document.querySelectorAll('.post').length === 15);
+  const roots = () => page.locator('.feed-tree > li > .folder-row > .navi').evaluateAll((rows) => rows.map(b => b.title));
+  const dragFolder = async (path, target, y = 18) => {
+    await folderButton(path).dragTo(target, { targetPosition: { x: 22, y } });
+    await page.locator('.feed-tree[aria-busy="false"]').waitFor();
+  };
+  await dragFolder('Инженерия', folderButton('Дизайн'), 3);
+  assert.deepEqual(await roots(), ['Инженерия', 'Дизайн', 'Наука']);
+  await page.reload();
+  await folderButton(renamed).click();
+  assert.deepEqual(await roots(), ['Инженерия', 'Дизайн', 'Наука']);
+  await dragFolder('Инженерия', folderButton('Наука'));
+  await folderButton('Наука/' + renamed).waitFor();
+  assert.equal(await folderButton('Наука/' + renamed).getAttribute('aria-current'), 'page');
+  assert.equal(feeds[4].folder, 'Наука/' + renamed);
+  await page.reload();
+  await folderButton('Наука/' + renamed).waitFor();
+  // The root target appears only after dragstart.
+  const origin = await folderButton('Наука/Инженерия').boundingBox();
+  await page.mouse.move(origin.x + 20, origin.y + 15);
+  await page.mouse.down();
+  await page.mouse.move(origin.x + 20, origin.y + 5, { steps: 3 });
+  await page.locator('.root-drop').hover();
+  await page.mouse.up();
+  await folderButton(renamed).waitFor();
+  assert.deepEqual(await roots(), ['Дизайн', 'Наука', 'Инженерия']);
+  failMove = true;
+  await dragFolder('Дизайн', folderButton('Наука'), 35);
+  await page.getByText('Дерево папок изменилось').waitFor();
+  assert.deepEqual(await roots(), ['Дизайн', 'Наука', 'Инженерия']);
+  failMove = false;
+  await folderButton('Инженерия').hover();
+  await btn('Переместить папку Инженерия').press('Enter');
+  const moveDialog = page.getByRole('dialog');
+  assert.equal(await moveDialog.locator('select').first().getByText(renamed).count(), 0);
+  await moveDialog.getByLabel('Положение').selectOption({ value: 'Дизайн' });
+  await moveDialog.getByRole('button', { name: 'Переместить' }).press('Enter');
+  await page.waitForFunction(() => document.querySelector('.feed-tree .navi')?.title === 'Инженерия');
+  await page.reload();
+  await folderButton(renamed).waitFor();
+  assert.deepEqual(await roots(), ['Инженерия', 'Дизайн', 'Наука']);
   await page.setViewportSize({ width: 390, height: 844 });
   await btn('Меню').click();
   await folderButton(renamed).waitFor();
   await shot('tree-mobile');
+  await folderButton('Дизайн').hover();
+  await btn('Переместить папку Дизайн').click();
+  await moveDialog.getByLabel('Куда').selectOption({ value: 'Инженерия' });
+  await moveDialog.getByLabel('Положение').selectOption({ value: 'Инженерия/Разработка' });
+  await moveDialog.getByRole('button', { name: 'Переместить' }).click();
+  await folderButton('Инженерия/Дизайн').waitFor();
+  assert.equal(feeds[3].folder, 'Инженерия/Дизайн');
   assert.equal(errors.length, 0);
   console.log('UI smoke checks passed');
 } finally {

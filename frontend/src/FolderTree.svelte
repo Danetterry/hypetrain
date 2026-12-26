@@ -1,11 +1,12 @@
 <script>
   import { tick } from 'svelte';
+  import { childPath, dropPosition, inBranch, siblings } from './folders.js';
   import { send } from './api.js';
   import { feedName } from './format.js';
   import FeedIcon from './FeedIcon.svelte';
   import Icon from './Icon.svelte';
 
-  let { tree, activePath, selected, loading, failed, goSource, showAddFeed, delFeed, removeFolder, onChange } = $props();
+  let { tree, revision, reload, activePath, selected, loading, failed, goSource, showAddFeed, delFeed, removeFolder, onChange } = $props();
   let collapsed = $state([]);
   try {
     const stored = JSON.parse(localStorage.getItem('collapsed-folders'));
@@ -45,6 +46,7 @@
   }
   async function edit(node = null, parent = '') {
     if (busy) return;
+    moveError = '';
     rename = node;
     creating = node ? null : parent;
     if (parent) collapsed = collapsed.filter((p) => p !== parent && !parent.startsWith(p + '/'));
@@ -77,20 +79,130 @@
       busy = false;
     }
   }
+
+  let drag = $state(null);
+  let hover = $state(null);
+  let moving = $state(null);
+  let parent = $state('');
+  let before = $state('');
+  let moveError = $state('');
+  let dialog;
+  const canMove = $derived(!!revision && !busy && !rename && creating === null && !moving);
+  const destinations = $derived(moving ? tree.paths.filter((path) => !inBranch(path, moving.path)) : []);
+
+  function startDrag(e, node) {
+    if (!canMove || !node.path) return e.preventDefault();
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', node.path);
+    moveError = '';
+    drag = { path: node.path, revision };
+  }
+
+  function stopDrag() {
+    drag = null;
+    hover = null;
+  }
+
+  function over(e, node) {
+    if (!drag) return;
+    const row = e.currentTarget.getBoundingClientRect();
+    const offset = (e.clientY - row.top) / row.height;
+    const zone = !node ? 'root' : offset < 0.27 ? 'before' : offset > 0.73 ? 'after' : 'inside';
+    const destination = dropPosition(tree, drag.path, node, zone);
+    if (!destination) {
+      hover = null;
+      return;
+    }
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    hover = { path: node?.path ?? '', zone, ...destination };
+  }
+
+  function drop(e, node) {
+    if (!drag) return;
+    over(e, node);
+    if (hover) move(drag, hover);
+    stopDrag();
+  }
+
+  function openMove(node) {
+    moveError = '';
+    moving = { path: node.path, revision };
+    parent = node.parent?.path ?? '';
+    const peers = siblings(tree, parent);
+    before = peers[peers.findIndex((n) => n.path === node.path) + 1]?.path ?? '';
+    tick().then(() => dialog.showModal());
+  }
+
+  async function move({ path, revision }, { parent, before }) {
+    if (busy) return;
+    const saved = childPath(parent, path.split('/').at(-1));
+    busy = true;
+    moveError = '';
+    try {
+      const result = await send('PUT', '/folders', { path, parent, before, revision });
+      const remap = (p) => inBranch(p, path) ? saved + p.slice(path.length) : p;
+      collapsed = collapsed.map(remap).filter((p) => !saved.startsWith(p + '/'));
+      onChange(path, saved, remap, result);
+      await tick();
+      focusFolder(saved);
+    } catch (e) {
+      moveError = e.message;
+      // A failed response may also mean another editor changed the tree.
+      await reload();
+    } finally {
+      busy = false;
+    }
+  }
 </script>
 
-<div class="section-label mt-5 flex items-center justify-between">
-  Фиды
-  <div class="flex">
-    <button class="tree-action" title="Добавить фид" aria-label="Добавить фид" onclick={() => showAddFeed()}>
-      <Icon name="add" size={20} />
-    </button>
-    <button class="tree-action" title={activePath ? 'Добавить подпапку' : 'Добавить папку'}
-      aria-label={activePath ? 'Добавить подпапку' : 'Добавить папку'} onclick={() => edit(null, activePath)}>
-      <Icon name="create_new_folder" size={20} />
-    </button>
-  </div>
+<div class="section-label mt-5 flex items-center justify-between" class:drag-header={!!drag}>
+  {#if drag}
+    <button class="root-drop" class:over={hover?.zone === 'root'} ondragover={(e) => over(e, null)}
+      ondragleave={() => hover = null} ondrop={(e) => drop(e, null)}>В корень списка</button>
+  {:else}
+    Фиды
+    <div class="flex">
+      <button class="tree-action" title="Добавить фид" aria-label="Добавить фид" onclick={() => showAddFeed()}>
+        <Icon name="add" size={20} />
+      </button>
+      <button class="tree-action" title={activePath ? 'Добавить подпапку' : 'Добавить папку'}
+        aria-label={activePath ? 'Добавить подпапку' : 'Добавить папку'} onclick={() => edit(null, activePath)}>
+        <Icon name="create_new_folder" size={20} />
+      </button>
+    </div>
+  {/if}
 </div>
+{#if moveError}<p class="px-3 pb-2 text-sm text-error" role="alert">{moveError}</p>{/if}
+<dialog class="modal" bind:this={dialog} aria-labelledby="move-title" onclose={() => moving = null}>
+  {#if moving}
+    <form class="modal-box grid gap-4" onsubmit={(e) => {
+      e.preventDefault();
+      move(moving, { parent, before });
+      dialog.close();
+    }}>
+      <h2 id="move-title" class="text-lg font-bold wrap-anywhere">Переместить «{moving.path}»</h2>
+      <label>Куда
+        <select class="select w-full" bind:value={parent} onchange={() => before = ''}>
+          <option value="">В корень списка</option>
+          {#each destinations as path}<option value={path}>{path}</option>{/each}
+        </select>
+      </label>
+      <label>Положение
+        <select class="select w-full" bind:value={before}>
+          {#each siblings(tree, parent, moving.path) as peer}
+            <option value={peer.path}>Перед «{peer.label}»</option>
+          {/each}
+          <option value="">В конец</option>
+        </select>
+      </label>
+      <div class="flex justify-end gap-2">
+        <button class="btn btn-ghost" type="button" onclick={() => dialog.close()}>Отмена</button>
+        <button class="btn btn-neutral" type="submit">Переместить</button>
+      </div>
+    </form>
+  {/if}
+</dialog>
 {#snippet editor(open)}
   <form class="inline-rename" onsubmit={submit}>
     <Icon name={!open ? 'folder' : 'folder_open'} size={18} />
@@ -136,7 +248,10 @@
   {@const populated = node.members.length || node.children.length || creating === node.path}
   {@const editing = rename?.path === node.path}
   <li>
-    <div class="folder-row" class:selected={selected === key}>
+    <div class="folder-row" class:selected={selected === key} role="presentation"
+      class:dragging={drag?.path === node.path} data-drop={hover?.path === node.path ? hover.zone : undefined}
+      ondragover={(e) => over(e, node)} ondrop={(e) => drop(e, node)}
+      ondragleave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) hover = null; }}>
       {#if populated}
         <button class="folder-toggle" aria-label="{folded ? 'Развернуть' : 'Свернуть'} папку {node.path || node.label}"
           aria-expanded={!folded} onclick={() => collapsed = folded ? collapsed.filter((p) => p !== node.path) : [...collapsed, node.path]}>
@@ -147,16 +262,25 @@
         {@render editor(!folded && populated)}
       {:else}
         <button class="navi min-w-0 font-bold" title={node.path || node.label} aria-current={selected === key ? 'page' : undefined}
+          draggable={!!node.path && canMove} ondragstart={(e) => startDrag(e, node)} ondragend={stopDrag}
           onclick={() => goSource(key)} onkeydown={(e) => { if (e.key === 'F2' && node.path) {e.preventDefault(); edit(node);} }}>
           <Icon name={folded || !populated ? 'folder' : 'folder_open'} size={18} />
           <span class="flex-1 truncate">{node.label}</span>
-          <span class="num">{node.count}</span>
+          {#if hover?.path === node.path && hover.zone === 'inside'}
+            <span class="text-sm">Внутрь</span>
+          {:else}
+            <span class="num">{node.count}</span>
+          {/if}
         </button>
         {#if node.path}
+          <button class="rename move tree-action" aria-haspopup="dialog" disabled={!canMove}
+            title="Переместить папку" aria-label="Переместить папку {node.path}" onclick={() => openMove(node)}>
+            <Icon name="drive_file_move" size={16} />
+          </button>
           <button class="rename edit tree-action" title="Переименовать папку (F2)" aria-label="Переименовать папку {node.path}" onclick={() => edit(node)}>
             <Icon name="edit" size={16} />
           </button>
-          <button class="rename tree-action" title="Удалить папку" aria-label="Удалить папку {node.path}" onclick={() => removeFolder(node)}>
+          <button class="rename tree-action" title="Удалить папку" aria-label="Удалить папку {node.path}" disabled={busy} onclick={() => removeFolder(node)}>
             <Icon name="delete" size={16} />
           </button>
         {/if}
@@ -174,7 +298,7 @@
     {/if}
   </li>
 {/snippet}
-<ul bind:this={list} class="feed-tree" aria-label="Подписки">
+<ul bind:this={list} class="feed-tree" class:reordering={!!drag} aria-busy={busy} aria-label="Подписки">
   {#if creating === ''}{@render newFolder()}{/if}
   {#each tree.roots as node (node.path)}
     {#if grouped}{@render branch(node)}{:else}{@render items(node)}{/if}
