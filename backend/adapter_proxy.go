@@ -11,7 +11,9 @@ import (
 	"time"
 )
 
-// Only the two Compose adapters can use this listener. Never register it on
+var adapterModes = []string{"", "direct", "tor", "proxy", "xray"}
+
+// Only the Compose adapters can use this listener. Never register it on
 // the application mux or publish its port. Adapter-specific env overrides
 // bypass this listener entirely.
 func adapterRoute(ctx context.Context, source string) (string, bool) {
@@ -23,7 +25,7 @@ func adapterRoute(ctx context.Context, source string) (string, bool) {
 	if ip == nil || !ip.IsPrivate() {
 		return "", false
 	}
-	for _, mode := range []string{"", "direct", "tor", "proxy"} {
+	for _, mode := range adapterModes {
 		for _, name := range []string{"rsshub", "rss-bridge"} {
 			if mode != "" {
 				name += "-" + mode

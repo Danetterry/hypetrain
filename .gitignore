@@ -12,3 +12,5 @@ backend/hypetrain
 
 /torrc
 /backend/media-cache/
+
+/xray/config.json

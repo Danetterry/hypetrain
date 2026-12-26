@@ -145,6 +145,17 @@ func (p *feedProxies) refreshList(ctx context.Context) {
 	defer p.mu.Unlock()
 	p.listFailed = len(fresh) == 0
 	if !p.listFailed {
+		// Refresh replaces URL pointers even when the endpoint is unchanged.
+		if p.preferred != nil && slices.Contains(p.listed, p.preferred) {
+			previous := p.preferred
+			p.preferred = nil
+			for _, u := range fresh {
+				if u.Scheme == previous.Scheme && u.Host == previous.Host {
+					p.preferred = u
+					break
+				}
+			}
+		}
 		p.listed = fresh
 	}
 	p.refresh = next
@@ -294,6 +305,9 @@ func (p *feedProxies) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	p.mu.Lock()
 	p.lastResult = "failed"
+	if slices.Contains(pool, p.preferred) {
+		p.preferred = nil
+	}
 	p.mu.Unlock()
 	switch {
 	case tor:
@@ -303,7 +317,7 @@ func (p *feedProxies) RoundTrip(r *http.Request) (*http.Response, error) {
 	case len(pool) == 0:
 		return nil, errors.New("не удалось получить пригодные прокси из публичного списка")
 	default:
-		return nil, errors.New("нет доступного прокси для источника")
+		return nil, errors.New("ни один из выбранных прокси не смог загрузить источник (попыток: " + strconv.Itoa(len(pool)) + "). Проверьте прокси или выберите другой маршрут для фида")
 	}
 }
 

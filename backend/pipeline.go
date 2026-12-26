@@ -29,6 +29,7 @@ const (
 
 // Item is the subset of a JSON Feed 1.1 item the pipeline reads; the raw item is stored as is.
 type Item struct {
+	skipPageFetch bool   // Feed supplied full text or identified a photo gallery.
 	ID            string `json:"id"`
 	URL           string `json:"url"`
 	Title         string `json:"title"`

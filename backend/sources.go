@@ -109,7 +109,7 @@ func absolute(base *url.URL, ref string) string {
 }
 
 func (s *Source) validate() error {
-	if (s.Kind == "bridge" || s.Kind == "hub") && s.Proxy != "" && s.Proxy != "direct" && s.Proxy != "tor" && s.Proxy != "proxy" {
+	if (s.Kind == "bridge" || s.Kind == "hub") && !slices.Contains(adapterModes, s.Proxy) {
 		return errors.New("выберите режим подключения адаптера")
 	}
 	if _, err := currentProxy().route(s.Proxy); err != nil {
@@ -297,26 +297,34 @@ func (t *jsonTranslator) Translate(raw any) (*gofeed.Feed, error) {
 	return feed, err
 }
 
-func syndicationContent(entry *gofeed.Item) string {
+func syndicationContent(entry *gofeed.Item) (content string, skipPageFetch bool) {
 	if strings.TrimSpace(entry.Content) != "" {
-		return entry.Content
+		return entry.Content, false
 	}
 	// Publishers use different namespaces for full text. Keep the choice
 	// stable when several extensions provide the same field.
 	namespaces := slices.Sorted(maps.Keys(entry.Extensions))
 	for _, name := range []string{"full-text", "fulltext", "full_text", "fullText"} {
 		if text := strings.TrimSpace(entry.Custom[name]); text != "" {
-			return text
+			return text, true
 		}
 		for _, ns := range namespaces {
 			for _, field := range entry.Extensions[ns][name] {
 				if text := strings.TrimSpace(field.Value); text != "" {
-					return text
+					return text, true
 				}
 			}
 		}
 	}
-	return entry.Description
+	// Photo galleries can have only a title and no article body.
+	for _, fields := range entry.Extensions {
+		for _, field := range fields["type"] {
+			if strings.TrimSpace(field.Value) == "photoslider" {
+				return entry.Description, true
+			}
+		}
+	}
+	return entry.Description, false
 }
 
 func readSyndication(data []byte, base *url.URL) (sourceResult, error) {
@@ -337,7 +345,8 @@ func readSyndication(data []byte, base *url.URL) (sourceResult, error) {
 		result.icons.Icon = absolute(base, f.Image.URL)
 	}
 	for i, entry := range f.Items {
-		it := Item{URL: absolute(base, entry.Link), Title: stripHTML(entry.Title), ContentHTML: syndicationContent(entry)}
+		it := Item{URL: absolute(base, entry.Link), Title: stripHTML(entry.Title)}
+		it.ContentHTML, it.skipPageFetch = syndicationContent(entry)
 		if (f.FeedType == "json" && translator.textOnly[i]) || (f.FeedType != "json" && !tagRe.MatchString(it.ContentHTML)) {
 			it.ContentText, it.ContentHTML = it.ContentHTML, ""
 		}
@@ -529,7 +538,7 @@ func (s Source) read(ctx context.Context, hub string) (sourceResult, error) {
 }
 
 func (s Source) enrich(ctx context.Context, it *Item) error {
-	if !s.Full {
+	if !s.Full || (it.skipPageFetch && s.Body == "") {
 		return nil
 	}
 	if it.URL == "" {

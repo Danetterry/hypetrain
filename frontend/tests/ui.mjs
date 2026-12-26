@@ -108,7 +108,7 @@ const settings = {
 const map = articles.map((a, i) => ({ ...a, x: ((i * 7) % 26) / 26, y: ((i * 11) % 28) / 28, score: a.final_score }));
 const folders = new Set();
 let createdFeed, lastPreview, lastProxy;
-let feedProxy = { mode: 'auto', setting: 'proxy', fixed: 2, list: true, listed: 128, result: 'ok', managed_tor: true, adapters: true };
+let feedProxy = { mode: 'auto', setting: 'proxy', fixed: 2, list: true, listed: 128, result: 'ok', managed_tor: true, managed_xray: true, adapters: true };
 await page.route('**/api/**', async (r) => {
   const [key, id, action] = new URL(r.request().url()).pathname.split('/').slice(2);
   if (key === 'proxy' && r.request().method() === 'PUT') {
@@ -454,6 +454,17 @@ try {
   await page.getByText('Автовыбор', { exact: true }).click();
   await page.getByText('Ответ получен').waitFor();
   await shot('settings');
+  await btn('Xray').click();
+  const xray = page.getByLabel('Конфигурация Xray (JSON)');
+  await xray.fill('{');
+  await btn('Применить маршрут').click();
+  await page.getByText(/Проверьте JSON Xray/).waitFor();
+  const config = '{"outbounds":[{"protocol":"freedom"}]}';
+  await xray.fill(config);
+  await btn('Применить маршрут').click();
+  await page.getByText('Маршрут сохранён').waitFor();
+  assert.deepEqual(lastProxy, { mode: 'xray', xray: config });
+  assert.equal(await xray.inputValue(), '');
   await btn('Tor').click();
   await shot('tor-mobile');
   const bridges = page.getByLabel('Мосты obfs4');

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,5 +85,45 @@ func TestFeedTorWithDirectDefault(t *testing.T) {
 	}
 	if currentProxy().client != publicClient {
 		t.Fatal("global route changed")
+	}
+}
+
+func TestXrayRoute(t *testing.T) {
+	t.Setenv("XRAY_ADDRESS", "xray.internal:1080")
+	cfg := proxyConfig{Mode: "xray", Fixed: "other:3128", List: "https://other.invalid/list"}
+	client, bridges, err := cfg.build()
+	if err != nil || bridges != "" {
+		t.Fatal(err, bridges)
+	}
+	state := &proxyState{config: cfg, client: client}
+	if state.status()["mode"] != "xray" {
+		t.Fatal("missing Xray status")
+	}
+	for _, mode := range []string{"", "xray"} {
+		if c, err := state.route(mode); err != nil || c != client {
+			t.Fatal("wrong global route", err)
+		}
+	}
+	direct := &proxyState{config: proxyConfig{Mode: "direct"}, client: publicClient}
+	override, err := direct.route("xray")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []*http.Client{client, override} {
+		p := c.Transport.(*feedProxies)
+		if p.list != "" || len(p.fixed) != 1 || p.fixed[0].String() != "socks5://xray.internal:1080" {
+			t.Fatal("expected only the Xray SOCKS5 endpoint")
+		}
+	}
+	for _, s := range []Source{{Kind: "hub", URL: "/news", Proxy: "xray"}, {Kind: "bridge", Bridge: "NewsBridge", Proxy: "xray"}} {
+		if err := s.validate(); err != nil || !strings.Contains(s.adapterBase(""), "-xray") {
+			t.Fatal("wrong adapter route", err)
+		}
+	}
+	for _, addr := range []string{"bad", "a:1080,b:1080", "user:pass@host:1080", "host:0"} {
+		t.Setenv("XRAY_ADDRESS", addr)
+		if _, _, err := cfg.build(); err == nil {
+			t.Fatal("invalid Xray endpoint accepted")
+		}
 	}
 }

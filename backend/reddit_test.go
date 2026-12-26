@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 type archiveTransport func(*http.Request) (*http.Response, error)
@@ -21,7 +23,11 @@ func TestRedditFallback(t *testing.T) {
 	t.Setenv("RSSBRIDGE_URL", srv.URL)
 	s := Source{Kind: "bridge", Bridge: "RedditBridge", Params: map[string]string{"r": "localllama", "d": "hot", "t": "week", "min_comments": "-1"}, Limit: 30}
 	if os.Getenv("HYPETRAIN_TEST_REDDIT") == "1" {
-		res, err := s.read(t.Context(), "")
+		live := s
+		live.Params = map[string]string{"r": "LocalLLaMA", "t": "week"}
+		ctx, cancel := context.WithTimeout(t.Context(), 23*time.Second)
+		defer cancel()
+		res, err := live.read(ctx, "")
 		if err != nil || len(res.Items) == 0 || !strings.Contains(res.Warning, "Arctic Shift") {
 			t.Fatal(err)
 		}
@@ -78,5 +84,44 @@ func TestArchiveTimeoutRetry(t *testing.T) {
 	_, err = s.redditArchive(t.Context(), "localllama")
 	if calls != 4 || err == nil || strings.Contains(err.Error(), "Invalid field") {
 		t.Fatalf("permanent error: %d calls: %v", calls, err)
+	}
+}
+
+func TestArchiveRedirectRecovery(t *testing.T) {
+	old := publicClient
+	defer func() { publicClient = old }()
+	calls := 0
+	publicClient = &http.Client{Transport: archiveTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		resp := &http.Response{Request: r, Header: http.Header{}, Body: http.NoBody}
+		switch calls {
+		case 1:
+			deadline, ok := r.Context().Deadline()
+			if !ok || time.Until(deadline) < 8*time.Second {
+				t.Fatal("short proxy timeout")
+			}
+			resp.StatusCode = 301
+			resp.Header.Set("Location", r.URL.String())
+		case 2:
+			if r.URL.RawQuery != "subreddit=LocalLLaMA&limit=100" {
+				t.Fatal(r.URL)
+			}
+			resp.StatusCode = 500
+		case 3:
+			if r.URL.Query().Get("after") != "7d" {
+				t.Fatal(r.URL)
+			}
+			resp.StatusCode = 200
+			resp.Body = io.NopCloser(strings.NewReader(`{"data":[{"id":"abc","subreddit":"LocalLLaMA","title":"Recovered"}]}`))
+		default:
+			t.Fatal(r.URL)
+		}
+		return resp, nil
+	})}
+	ctx, cancel := context.WithTimeout(t.Context(), 16*time.Second)
+	defer cancel()
+	res, err := (Source{Proxy: "direct"}).redditArchive(ctx, "LocalLLaMA")
+	if err != nil || len(res.Items) != 1 || calls != 3 {
+		t.Fatalf("%d calls: %v %+v", calls, err, res)
 	}
 }

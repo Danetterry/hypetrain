@@ -374,3 +374,28 @@ func TestSyndicationFullText(t *testing.T) {
 		}
 	}
 }
+
+func TestFeedPageFetch(t *testing.T) {
+	base, _ := url.Parse("https://example.org/feed")
+	data := []byte(`<rss version="2.0" xmlns:rbc_news="https://www.rbc.ru" xmlns:press="https://example.org/press">
+	<channel><title>News</title>
+	<item><guid>1</guid><press:full-text>Статья</press:full-text></item>
+	<item><guid>2</guid><description>Фото</description><rbc_news:type>photoslider</rbc_news:type></item>
+	<item><guid>3</guid><description>Анонс</description></item>
+	</channel></rss>`)
+	result, err := readSyndication(data, base)
+	if err != nil || len(result.Items) != 3 {
+		t.Fatal(result, err)
+	}
+	// Without a URL, any attempt to fetch a page returns an error.
+	s := Source{Full: true}
+	for i, it := range result.Items {
+		if err := s.enrich(t.Context(), &it); (err != nil) != (i == 2) {
+			t.Errorf("item %d: unexpected enrichment result: %v", i+1, err)
+		}
+	}
+	s.Body = ".custom"
+	if err := s.enrich(t.Context(), &result.Items[0]); err == nil {
+		t.Fatal("explicit selector should still request the page")
+	}
+}

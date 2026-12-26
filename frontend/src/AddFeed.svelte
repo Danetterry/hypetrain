@@ -288,6 +288,7 @@
                     <option value="">По общим настройкам</option>
                     <option value="direct">Напрямую</option>
                     <option value="tor">Tor</option>
+                    <option value="xray">Xray</option>
                     <option value="proxy">Автовыбор из сохранённых прокси</option>
                     {#each servers as server}
                       <option value={server.id}>{server.label}</option>
@@ -298,6 +299,7 @@
                 <p class="text-sm text-mute" aria-live="polite">
                   {#if missing}Выберите другой маршрут. Отдельные серверы доступны только без адаптера.
                   {:else if !proxy}Используются общие настройки подключения, в том числе при их изменении.
+                  {:else if proxy === 'xray'}Используется SOCKS5-вход Xray. WireGuard настраивается на сервере в Xray.
                   {:else if proxy === 'tor'}Используются общие мосты Tor. Первый запуск может занять несколько минут.
                   {:else if proxy === 'direct'}Запросы к сайту пойдут без прокси, даже если в настройках включён Tor.
                   {:else if proxy === 'proxy'}Серверы и список задаются в настройках «Прокси для лент».
@@ -381,7 +383,7 @@
                   />
                 </label>
                 <p class="text-sm text-mute">
-                  При проверке загрузим первую статью. Если текст недоступен, останется анонс.
+                  Если в ленте есть поле full-text, используем его. Заданный CSS-селектор всегда загружает страницу статьи.
                 </p>
               {/if}
               {#if mode === 'html' || full || mode === 'auto'}

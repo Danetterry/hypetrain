@@ -2,24 +2,24 @@
   import { send } from './api.js';
 
   let { status, onupdate } = $props();
-  const modes = { direct: 'Напрямую', auto: 'Автовыбор', http: 'HTTP CONNECT', socks5: 'SOCKS5', tor: 'Tor' };
-  const choices = [['direct', 'Напрямую'], ['proxy', 'Прокси'], ['tor', 'Tor'], ['env', 'Из .env']];
+  const modes = { direct: 'Напрямую', auto: 'Автовыбор', http: 'HTTP CONNECT', socks5: 'SOCKS5', tor: 'Tor', xray: 'Xray' };
+  const choices = [['direct', 'Напрямую'], ['proxy', 'Прокси'], ['tor', 'Tor'], ['xray', 'Xray'], ['env', 'Из .env']];
   const result = $derived(status.result === 'ok' ? 'Ответ получен'
     : status.result === 'failed' ? 'Нет ответа через прокси' : status.result || 'Ещё нет данных');
   let selected = $state(null);
   const mode = $derived(selected ?? status.setting);
-  let values = $state({ fixed: '', list: '', bridges: '' });
-  let remove = $state({ fixed: false, list: false, bridges: false });
+  let values = $state({ fixed: '', list: '', bridges: '', xray: '' });
+  let remove = $state({ fixed: false, list: false, bridges: false, xray: false });
   let pending = $state(false);
   let error = $state('');
   let message = $state('');
-  const keys = $derived(mode === 'proxy' ? ['fixed', 'list'] : mode === 'tor' ? ['bridges'] : []);
+  const keys = $derived(mode === 'proxy' ? ['fixed', 'list'] : mode === 'tor' ? ['bridges'] : mode === 'xray' && status.managed_xray ? ['xray'] : []);
   const changed = $derived(mode !== status.setting || keys.some((k) => values[k].trim() || remove[k]));
 
   function reset() {
     selected = null;
-    values = { fixed: '', list: '', bridges: '' };
-    remove = { fixed: false, list: false, bridges: false };
+    values = { fixed: '', list: '', bridges: '', xray: '' };
+    remove = { fixed: false, list: false, bridges: false, xray: false };
     error = message = '';
   }
 
@@ -31,6 +31,10 @@
       for (const key of keys) {
         if (remove[key]) body[key] = '';
         else if (values[key].trim()) body[key] = values[key].trim();
+      }
+      if (body.xray) {
+        try { JSON.parse(body.xray); }
+        catch { throw new Error('Проверьте JSON Xray. Уберите комментарии и лишние запятые.'); }
       }
       const saved = await send('PUT', '/proxy', body);
       onupdate(saved);
@@ -48,7 +52,7 @@
   <div class="grid min-w-0 gap-1.5">
     <label class="font-bold" for="proxy-{key}">{label}</label>
     <textarea id="proxy-{key}" class="field py-2.5 font-mono text-sm" style:height="{rows * 1.4 + 1.5}rem"
-      {rows} autocomplete="off" spellcheck="false" maxlength="16000" disabled={remove[key]}
+      {rows} autocomplete="off" spellcheck="false" maxlength={key === 'xray' ? 262144 : 16000} disabled={remove[key]}
       placeholder={status['has_' + key] ? 'Сохранено. Вставьте новое значение для замены.' : placeholder}
       bind:value={values[key]} oninput={() => (error = message = '')}></textarea>
     <span class="text-mute text-sm">{hint}</span>
@@ -86,6 +90,17 @@
         {@render entry('fixed', 'Свои прокси', 'HTTP CONNECT или SOCKS5, по одному на строку. При ошибке попробуем следующий.', 'http://proxy.example.org:8080\nsocks5://user:password@proxy.example.org:1080', 3)}
         {@render entry('list', 'Публичный список', 'HTTPS-адрес текстового списка. Обновляется напрямую каждую минуту, используется только для HTTPS.', 'https://example.org/proxies.txt', 3)}
       </div>
+    {:else if mode === 'xray'}
+      {#if status.managed_xray}
+        {@render entry('xray', 'Конфигурация Xray (JSON)', 'Вставьте клиентский JSON с массивом outbounds. Вход SOCKS5 и параметры журнала задаются автоматически. После проверки Xray перезапустится.', '{"outbounds": [{"protocol": "wireguard", "settings": {…}}]}', 10)}
+        {#if remove.xray}
+          <p class="text-star">После удаления будет использован xray/config.json. Без этого файла маршрут Xray перестанет работать.</p>
+        {:else if !status.has_xray}
+          <p class="text-mute">Оставьте поле пустым, если на сервере уже есть xray/config.json.</p>
+        {/if}
+      {:else}
+        <p>Используется внешний Xray. Конфигурация задаётся на сервере с SOCKS5-входом.</p>
+      {/if}
     {:else if mode === 'tor'}
       {#if status.managed_tor}
         {@render entry('bridges', 'Мосты obfs4', 'По одному мосту на строку. Без сохранённых мостов Tor подключается к сети напрямую.', 'obfs4 IP:PORT FINGERPRINT cert=… iat-mode=0', 4)}

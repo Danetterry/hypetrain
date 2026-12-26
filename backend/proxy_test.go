@@ -238,10 +238,33 @@ func TestScheduledProxyList(t *testing.T) {
 	if len(pool.listed) != 1 || time.Until(pool.refresh) > time.Minute {
 		t.Fatal("scheduled refresh did not load list")
 	}
+	pool.preferred = pool.listed[0]
+	pool.refresh = time.Time{}
+	state.refreshLists(context.Background())
+	if pool.preferred != pool.listed[0] {
+		t.Fatal("lost working proxy after refresh")
+	}
 	server.Close()
 	pool.refresh = time.Time{}
 	state.refreshLists(context.Background())
 	if !pool.listFailed || len(pool.listed) != 1 {
 		t.Fatal("expected previous list on failure")
+	}
+}
+
+func TestFailedProxyPreference(t *testing.T) {
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer bad.Close()
+	client, err := feedClient(publicClient, bad.URL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := client.Transport.(*feedProxies)
+	pool.preferred = pool.fixed[0]
+	_, err = client.Get("https://1.1.1.1/feed")
+	if err == nil || !strings.Contains(err.Error(), "попыток: 1") || pool.preferred != nil {
+		t.Fatalf("expected failed attempt and cleared preference, got %v", err)
 	}
 }

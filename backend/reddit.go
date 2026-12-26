@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -67,38 +69,82 @@ func (s Source) archiveData(ctx context.Context, sub string, count int, period t
 	} else if period == 24*time.Hour {
 		after = "1d"
 	}
-	const attempts = 3
-	const pause = 2 * time.Second
+	// A cached 301 can point back to the exact same URL. Stop before
+	// repeating a request, without changing redirect policy for other feeds.
+	client := *c
+	loop := errors.New("архив зациклил перенаправление. Повторите проверку позже")
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		for _, prev := range via {
+			if req.URL.String() == prev.URL.String() {
+				return loop
+			}
+		}
+		if c.CheckRedirect != nil {
+			return c.CheckRedirect(req, via)
+		}
+		if len(via) >= 6 {
+			return loop
+		}
+		return nil
+	}
+
 	address := base + params
-	for remaining := attempts; remaining > 0; remaining-- {
-		// Reserve time for retries within the preview deadline.
-		timeout := 7 * time.Second
+	bounded := base + "&after=" + after + params
+	latest := base + "&limit=100"
+	slow := errors.New("архив не успел ответить. Повторите проверку через несколько минут")
+	for remaining := 3; ; remaining-- {
+		// Allow a slow proxy to connect. Only retry while there is time
+		// left, and leave the preview handler time to send its response.
+		timeout := 10 * time.Second
 		if deadline, ok := ctx.Deadline(); ok {
-			budget := time.Until(deadline) - time.Duration(remaining-1)*pause
-			if budget > 0 {
-				timeout = min(timeout, budget/time.Duration(remaining))
+			timeout = min(timeout, time.Until(deadline)-500*time.Millisecond)
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if timeout < time.Second {
+				return nil, slow
 			}
 		}
 		attempt, cancel := context.WithTimeout(ctx, timeout)
-		data, _, _, err := downloadSource(attempt, c, address)
+		data, _, _, err := downloadSource(attempt, &client, address)
 		cancel()
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if !archiveTimeout(err) && !errors.Is(err, context.DeadlineExceeded) {
-			return data, err
+		var failure *sourceHTTPError
+		switch {
+		case err == nil:
+			return data, nil
+		case archiveTimeout(err), errors.Is(err, context.DeadlineExceeded):
+			err = slow
+			address = bounded
+		case errors.Is(err, loop), errors.As(err, &failure) && (failure.status == 500 || failure.status >= 502 && failure.status <= 504):
+			if errors.Is(err, loop) {
+				err = loop
+			}
+			if address == latest {
+				address = bounded
+			} else {
+				address = latest
+			}
+		default:
+			return nil, err
 		}
 		if remaining == 1 {
-			break
+			return nil, err
 		}
-		address = base + "&after=" + after + params
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(pause):
+		if err == slow {
+			const pause = 2 * time.Second
+			if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < pause+1500*time.Millisecond {
+				return nil, slow
+			}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(pause):
+			}
 		}
 	}
-	return nil, errors.New("архив не успел выполнить поиск. Повторите проверку через несколько минут")
 }
 
 // The archive only receives the public subreddit name, not the user's search,
@@ -121,7 +167,9 @@ func (s Source) redditArchive(ctx context.Context, sub string) (sourceResult, er
 	comments, _ := strconv.Atoi(s.Params["min_comments"])
 	flair := strings.TrimSpace(s.Params["f"])
 	cutoff := time.Now().Add(-period).Unix()
-	for _, post := range response.Data {
+	// The alternate latest-posts query uses the archive's default order.
+	slices.SortStableFunc(response.Data, func(a, b archivedPost) int { return cmp.Compare(b.Created, a.Created) })
+	for _, post := range response.Data[:min(count, len(response.Data))] {
 		if !strings.EqualFold(post.Subreddit, sub) || !redditPostID.MatchString(post.ID) || post.Title == "" || post.Removed != "" || post.Text == "[removed]" || post.Text == "[deleted]" {
 			continue
 		}

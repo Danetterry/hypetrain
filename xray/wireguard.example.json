@@ -1,0 +1,28 @@
+{
+  "log": { "loglevel": "warning" },
+  "inbounds": [
+    {
+      "listen": "0.0.0.0",
+      "port": 1080,
+      "protocol": "socks",
+      "settings": { "auth": "noauth", "udp": false }
+    }
+  ],
+  "outbounds": [
+    {
+      "protocol": "wireguard",
+      "settings": {
+        "noKernelTun": true,
+        "secretKey": "CLIENT_PRIVATE_KEY",
+        "address": ["10.0.0.2/32"],
+        "peers": [
+          {
+            "endpoint": "vpn.example.org:51820",
+            "publicKey": "SERVER_PUBLIC_KEY",
+            "allowedIPs": ["0.0.0.0/0"]
+          }
+        ]
+      }
+    }
+  ]
+}

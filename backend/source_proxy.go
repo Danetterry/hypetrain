@@ -40,7 +40,7 @@ func (p *proxyState) route(mode string) (*http.Client, error) {
 		return p.client, nil
 	case "direct":
 		return publicClient, nil
-	case "tor", "proxy":
+	case "tor", "proxy", "xray":
 		if mode == p.config.Mode {
 			return p.client, nil
 		}
