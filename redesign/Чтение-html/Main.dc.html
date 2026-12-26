@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Hypetrain — Чтение</title>
+<script src="./vendor/react.js"></script>
+<script src="./vendor/react-dom.js"></script>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#000000}
+a{color:#f2f2f2;text-decoration:none}a:hover{color:#ffffff}
+button,input{font-family:inherit}
+a,button{transition:background-color .15s,filter .15s,transform .15s}
+nav a:hover{background-color:#161616}
+button:hover{filter:brightness(1.25)}
+button:active{transform:scale(.97)}
+a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid #3b82f6;outline-offset:2px}
+label:focus-within{border-color:#3b82f6}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #000000; color: #f2f2f2; font-family: Inter, system-ui, sans-serif; font-size: 15px; line-height: 1.4">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; border-bottom: 1px solid #262626">
+  <div style="flex: 1 1 320px; min-width: 0; max-width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 0 20px; min-height: 64px">
+    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#f6821f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"></path><path d="M15 7h6v6"></path></svg>
+    <span style="font-size: 16px; font-weight: 600; flex: 1">Hypetrain</span>
+    <button aria-label="Сменить рабочее пространство" style="width: 44px; height: 44px; background: none; border: 0; color: #a3a3a3; cursor: pointer; display: flex; align-items: center; justify-content: center">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6l3-3 3 3M5 10l3 3 3-3"></path></svg>
+    </button>
+  </div>
+  <div style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 16px; padding: 10px 24px; border-left: 1px solid #262626; min-height: 64px">
+    <span style="color: #a3a3a3; font-size: 14px">Следующий запуск 11 нояб., 23:30</span>
+    <button style="display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; background: #111111; border: 1px solid #2e2e2e; border-radius: 10px; color: #f2f2f2; font-size: 15px; font-weight: 500; cursor: pointer">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"></path></svg>
+      Запустить
+    </button>
+    <button aria-label="Обновить" style="width: 44px; height: 44px; background: #111111; border: 1px solid #2e2e2e; border-radius: 10px; color: #f2f2f2; cursor: pointer; display: flex; align-items: center; justify-content: center">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 0 1-9.6 3.7M2.5 8a5.5 5.5 0 0 1 9.6-3.7"></path><path d="M12.5 1.5v3h-3M3.5 14.5v-3h3"></path></svg>
+    </button>
+  </div>
+</header>
+
+<div style="display: flex; flex-wrap: wrap; align-items: stretch">
+
+<nav aria-label="Основная навигация" style="flex: 1 1 320px; min-width: 0; max-width: 100%; box-sizing: border-box; padding: 16px 14px 24px; display: flex; flex-direction: column; gap: 2px">
+  <label style="display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 12px; margin-bottom: 12px; background: #111111; border: 1px solid #2e2e2e; border-radius: 10px; color: #a3a3a3">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"></circle><path d="M10.5 10.5L14 14"></path></svg>
+    <input type="search" placeholder="Быстрый поиск…" aria-label="Быстрый поиск" style="flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: #f2f2f2; font-size: 15px">
+    <span style="font-size: 13px; color: #a3a3a3">Ctrl K</span>
+  </label>
+
+  <a href="Main.dc.html" style="display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 8px; font-weight: 500">
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#a3a3a3" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4.5C7.5 3.3 5.2 3 2.5 3v10.5c2.7 0 5 .3 6.5 1.5 1.5-1.2 3.800-1.5 6.5-1.5V3c-2.700 0-5 .3-6.5 1.500zM9 4.500V15"></path></svg>
+    <span style="flex: 1">Чтение</span>
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#a3a3a3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"></path></svg>
+  </a>
+  <div style="margin-left: 20px; padding-left: 14px; border-left: 1px solid #2e2e2e; display: flex; flex-direction: column; gap: 2px">
+    <a href="Main.dc.html" aria-current="page" style="display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 8px; font-weight: 500; background: #1f1f1f">
+      <span style="flex: 1">Все статьи</span>
+      <span style="font-size: 13px; color: #a3a3a3">20</span>
+    </a>
+    <a href="Main.dc.html" style="display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 8px; font-weight: 500">
+      <span style="flex: 1">Выбросы</span>
+      <span style="font-size: 13px; color: #a3a3a3">0</span>
+    </a>
+    <a href="Main.dc.html" style="display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 8px; font-weight: 500">
+      <span>Ждут оценки</span>
+      <span style="font-size: 12px; font-weight: 600; padding: 2px 8px; border: 1px solid #333333; border-radius: 999px; background: #161616">Новые</span>
+      <span style="flex: 1; text-align: right; font-size: 13px; color: #a3a3a3">16</span>
+    </a>
+    <a href="Main.dc.html" style="display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 8px; font-weight: 500">
+      <span style="flex: 1">Мои оценки</span>
+      <span style="font-size: 13px; color: #a3a3a3">4</span>
+    </a>
+  </div>
+  <a href="Dashboard.dc.html" style="display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 8px; font-weight: 500">
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#a3a3a3" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 10h3l2-6 3 10 2-6 1.500 2H16"></path></svg>
+    <span style="flex: 1">Дашборд</span>
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#a3a3a3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4"></path></svg>
+  </a>
+  <a href="Settings.dc.html" style="display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 8px; font-weight: 500">
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#a3a3a3" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M2.500 5h7M13.500 5h2M2.500 13h2M8.500 13h7"></path><circle cx="11.500" cy="5" r="2"></circle><circle cx="6.500" cy="13" r="2"></circle></svg>
+    <span style="flex: 1">Настройки</span>
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#a3a3a3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4"></path></svg>
+  </a>
+
+  <div style="display: flex; align-items: center; padding: 18px 12px 6px; color: #a3a3a3; font-size: 14px">
+    <span style="flex: 1">Фиды</span>
+  </div>
+  <a href="Main.dc.html" style="display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 8px; font-weight: 500">
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#a3a3a3" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M3 3c6.600 0 12 5.400 12 12M3 8.500c3.600 0 6.500 2.900 6.500 6.500"></path><circle cx="4" cy="14" r="1"></circle></svg>
+    <span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Дмитрий Медведев</span>
+    <span style="font-size: 13px; color: #a3a3a3">20</span>
+  </a>
+  <button style="display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 8px; background: none; border: 0; color: #a3a3a3; font-size: 15px; font-weight: 500; text-align: left; cursor: pointer">
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M9 4v10M4 9h10"></path></svg>
+    Добавить фид
+  </button>
+</nav>
+
+<main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; border-left: 1px solid #262626">
+  <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding: 28px 40px 24px; border-bottom: 1px solid #262626">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; align-items: center; gap: 12px">
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.01em">Все статьи</h1>
+        <span style="font-size: 13px; font-weight: 600; padding: 3px 10px; border: 1px solid #333333; border-radius: 999px; background: #161616">20 постов</span>
+      </div>
+      <p style="margin: 0; color: #a3a3a3; font-size: 16px">Посты из всех фидов, отсортированные по итоговому рейтингу.</p>
+    </div>
+    <div role="group" aria-label="Сортировка" style="display: flex; border: 1px solid #2e2e2e; border-radius: 10px; background: #111111; overflow: hidden">
+      <button aria-pressed="true" style="height: 44px; padding: 0 16px; background: #1f1f1f; border: 0; color: #f2f2f2; font-size: 15px; font-weight: 600; cursor: pointer">Ранг</button>
+      <button aria-pressed="false" style="height: 44px; padding: 0 16px; background: none; border: 0; border-left: 1px solid #2e2e2e; color: #a3a3a3; font-size: 15px; font-weight: 500; cursor: pointer">Новизна</button>
+      <button aria-pressed="false" style="height: 44px; padding: 0 16px; background: none; border: 0; border-left: 1px solid #2e2e2e; color: #a3a3a3; font-size: 15px; font-weight: 500; cursor: pointer">Дата</button>
+    </div>
+  </div>
+
+  <div style="display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; padding: 32px 40px 48px">
+
+    <section aria-label="Список статей" style="flex: 1 1 340px; min-width: 0; background: #0f0f0f; border: 1px solid #262626; border-radius: 12px; overflow: hidden">
+      <div style="display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid #262626">
+        <label style="flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px; background: #000000; border: 1px solid #2e2e2e; border-radius: 8px; color: #a3a3a3">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.500"></circle><path d="M10.500 10.500L14 14"></path></svg>
+          <input type="search" placeholder="Поиск по заголовку" aria-label="Поиск по заголовку" style="flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: #f2f2f2; font-size: 14px">
+        </label>
+        <label style="display: flex; align-items: center; gap: 8px; min-height: 44px; color: #a3a3a3; font-size: 14px; cursor: pointer">
+          <input type="checkbox" style="width: 16px; height: 16px; accent-color: #3b82f6">
+          датасет
+        </label>
+      </div>
+      <sc-for list="{{posts}}" as="p" hint-placeholder-count="7">
+        <button style="display: flex; flex-direction: column; gap: 8px; width: 100%; box-sizing: border-box; padding: 14px 16px; background: {{p.bg}}; border: 0; border-bottom: 1px solid #1f1f1f; color: #f2f2f2; text-align: left; cursor: pointer">
+          <span style="display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: #a3a3a3">
+            <span>Дмитрий Медведев · Telegram</span>
+            <span>{{p.date}}</span>
+          </span>
+          <span style="font-size: 15px; font-weight: 500; line-height: 1.35">{{p.title}}</span>
+          <span style="display: flex; align-items: center; gap: 10px; font-size: 13px">
+            <sc-if value="{{p.mine}}" hint-placeholder-val="{{false}}">
+              <span style="font-weight: 600; padding: 2px 8px; border: 1px solid #333333; border-radius: 999px; background: #161616">моя {{p.mine}}</span>
+            </sc-if>
+            <span style="flex: 1; height: 4px; border-radius: 2px; background: #2a2a2a; overflow: hidden"><span style="display: block; width: 100%; height: 4px; background: #3b82f6"></span></span>
+            <span style="color: #f6821f; letter-spacing: 1px">★★★★★</span>
+            <span style="font-weight: 600; font-variant-numeric: tabular-nums">{{p.score}}</span>
+          </span>
+        </button>
+      </sc-for>
+    </section>
+
+    <article style="flex: 2 1 480px; min-width: 0; background: #0f0f0f; border: 1px solid #262626; border-radius: 12px; overflow: hidden">
+      <div style="display: flex; align-items: center; gap: 12px; padding: 8px 12px 8px 24px; border-bottom: 1px solid #262626">
+        <span style="flex: 1; min-width: 0; color: #a3a3a3; font-size: 14px">Дмитрий Медведев · Telegram · 6 нояб., 13:23</span>
+        <span style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: #a3a3a3; font-size: 13px">
+          <kbd style="font-family: inherit; font-size: 12px; font-weight: 600; color: #f2f2f2; padding: 2px 7px; border: 1px solid #333333; border-bottom-width: 2px; border-radius: 6px; background: #161616">J</kbd>
+          <kbd style="font-family: inherit; font-size: 12px; font-weight: 600; color: #f2f2f2; padding: 2px 7px; border: 1px solid #333333; border-bottom-width: 2px; border-radius: 6px; background: #161616">K</kbd>
+          <span>листать</span>
+          <kbd style="font-family: inherit; font-size: 12px; font-weight: 600; color: #f2f2f2; padding: 2px 7px; border: 1px solid #333333; border-bottom-width: 2px; border-radius: 6px; background: #161616; margin-left: 8px">1–5</kbd>
+          <span>оценить</span>
+        </span>
+        <button aria-label="Открыть оригинал" style="width: 44px; height: 44px; background: none; border: 0; color: #a3a3a3; cursor: pointer; display: flex; align-items: center; justify-content: center">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3H3v10h10v-3M9 3h4v4M13 3L7.500 8.500"></path></svg>
+        </button>
+        <button aria-label="Закрыть статью" style="width: 44px; height: 44px; background: none; border: 0; color: #a3a3a3; cursor: pointer; display: flex; align-items: center; justify-content: center">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"></path></svg>
+        </button>
+      </div>
+      <div style="padding: 40px 48px 48px; max-width: 720px; display: flex; flex-direction: column; gap: 20px">
+        <h2 style="margin: 0; font-size: 30px; font-weight: 600; line-height: 1.2; letter-spacing: -0.01em">Маск о Starlink и военном применении связи</h2>
+        <p style="margin: 0; font-size: 17px; line-height: 1.65; color: #d4d4d4">[Полный текст поста из фида. Абзацы идут одной колонкой шириной до 720 px, кегль 17 px, интерлиньяж 1,65.]</p>
+        <p style="margin: 0; font-size: 17px; line-height: 1.65; color: #d4d4d4">[Второй абзац поста.]</p>
+      </div>
+
+      <div style="padding: 14px 24px; border-top: 1px solid #262626; border-bottom: 1px solid #262626; font-size: 17px; font-weight: 600; color: #d4d4d4">Оценка поста</div>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr))">
+        <div style="padding: 20px 24px; border-right: 1px solid #262626; display: flex; flex-direction: column; gap: 10px">
+          <span style="color: #a3a3a3; font-size: 14px">Итог</span>
+          <span style="display: flex; align-items: baseline; gap: 10px"><span style="font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums">5.0</span><span style="color: #f6821f; font-size: 14px; letter-spacing: 1px">★★★★★</span></span>
+          <span style="height: 4px; border-radius: 2px; background: #2a2a2a; overflow: hidden"><span style="display: block; width: 100%; height: 4px; background: #3b82f6"></span></span>
+        </div>
+        <div style="padding: 20px 24px; border-right: 1px solid #262626; display: flex; flex-direction: column; gap: 10px">
+          <span style="color: #a3a3a3; font-size: 14px">KNN</span>
+          <span style="font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums">4.25</span>
+          <span style="height: 4px; border-radius: 2px; background: #2a2a2a; overflow: hidden"><span style="display: block; width: 85%; height: 4px; background: #3b82f6"></span></span>
+        </div>
+        <div style="padding: 20px 24px; border-right: 1px solid #262626; display: flex; flex-direction: column; gap: 10px">
+          <span style="color: #a3a3a3; font-size: 14px">NN</span>
+          <span style="font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums">1.035</span>
+          <span style="height: 4px; border-radius: 2px; background: #2a2a2a; overflow: hidden"><span style="display: block; width: 21%; height: 4px; background: #3b82f6"></span></span>
+        </div>
+        <div style="padding: 20px 24px; display: flex; flex-direction: column; gap: 4px">
+          <span style="color: #a3a3a3; font-size: 14px">Моя оценка</span>
+          <span style="display: flex; align-items: center; gap: 8px">
+            <span style="font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums">{{mineText}}</span>
+            <span role="group" aria-label="Моя оценка" style="display: flex">
+              <sc-for list="{{stars}}" as="s" hint-placeholder-count="5">
+                <button aria-label="{{s.label}}" onClick="{{s.pick}}" onMouseEnter="{{s.over}}" onMouseLeave="{{s.out}}" style="width: 30px; height: 44px; padding: 0; background: none; border: 0; cursor: pointer; display: flex; align-items: center; justify-content: center">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="{{s.color}}" aria-hidden="true"><path d="M12 2.500l2.900 6.100 6.600.900-4.800 4.600 1.200 6.600L12 17.500l-5.900 3.200 1.200-6.600-4.800-4.600 6.600-.900z"></path></svg>
+                </button>
+              </sc-for>
+            </span>
+          </span>
+          <span style="color: #a3a3a3; font-size: 13px">Оценка сохранена</span>
+        </div>
+      </div>
+    </article>
+
+  </div>
+</main>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const mine = (this.state && this.state.mine) || 5;
+    const hover = (this.state && this.state.hover) || 0;
+    const rows = [
+      ['6 нояб.', 'Маск о Starlink и военном применении связи', '5.0'],
+      ['31 окт.', 'Три новости недели', ''],
+      ['16 окт.', 'Трамп о переговорах с Зеленским', ''],
+      ['9 окт.', 'О поездках в европейские страны', ''],
+      ['4 окт.', '«Блокировка» спутниковой группировки «Рассвет»', ''],
+      ['19 сент.', 'О новых европейских ограничениях', ''],
+      ['2 сент.', 'Берлин и обвинения по аэропорту Лейпцига', '']
+    ];
+    return {
+      mineText: mine.toFixed(1),
+      posts: rows.map((r, i) => ({ date: r[0], title: r[1], mine: i === 0 ? mine.toFixed(1) : '', score: '5.0', bg: i === 0 ? '#1a1a1a' : 'transparent' })),
+      stars: [1, 2, 3, 4, 5].map((n) => ({
+        label: 'Оценить на ' + n,
+        color: n <= (hover || mine) ? (hover && n > mine ? '#fbb97a' : '#f6821f') : '#3a3a3a',
+        over: () => this.setState({ hover: n }),
+        out: () => this.setState({ hover: 0 }),
+        pick: () => this.setState({ mine: n })
+      }))
+    };
+  }
+}
+</script>
+</body>
+</html>

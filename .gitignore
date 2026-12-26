@@ -1,0 +1,13 @@
+node_modules/
+backend/web/*
+!backend/web/.keep
+backend/hypetrain
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+.idea/
+.vscode/
+
+/torrc

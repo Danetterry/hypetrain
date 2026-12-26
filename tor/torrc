@@ -1,0 +1,6 @@
+DataDirectory /var/lib/tor
+Log notice stdout
+SocksPort 0.0.0.0:9050
+ClientRejectInternalAddresses 1
+ClientTransportPlugin obfs4 exec /usr/bin/obfs4proxy
+%include /run/hypetrain/bridges.conf

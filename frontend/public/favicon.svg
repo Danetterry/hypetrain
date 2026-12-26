@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Hypetrain — HT</title>
+  <rect width="64" height="64" rx="14" fill="#100d16"/>
+  <path fill="#ff3924" d="M13 14 23 10 19 26 25 25 29 10 38 6 26 49 15 56 22 34 16 35 12 48 3 52Z"/>
+  <path fill="#ffe130" d="M40 12 62 8 59 19 53 20 49 33 58 30 29 60 39 41 34 42 42 22 37 23Z"/>
+</svg>

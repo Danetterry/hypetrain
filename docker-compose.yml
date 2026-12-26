@@ -1,0 +1,140 @@
+services:
+  postgres:
+    # pgvector: KNN and nearest-neighbour search run inside Postgres on an HNSW index
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: hype
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: hype
+    volumes: [pg:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hype"]
+      interval: 3s
+      retries: 30
+
+  minio:
+    image: cgr.dev/chainguard/minio:latest  # official minio images delisted from Docker Hub/quay.io
+    command: server /data --console-address :9001
+    environment:
+      MINIO_ROOT_USER: minio
+      MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD:?Set MINIO_PASSWORD}
+    volumes: [minio:/data]
+    ports: ["9001:9001"]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 3s
+      retries: 30
+
+  tor:
+    build: ./tor
+    restart: unless-stopped
+    networks: [tor-client]
+    volumes:
+      - tor-data:/var/lib/tor
+      - tor-config:/run/hypetrain:ro
+
+  rsshub: &hub
+    image: diygod/rsshub:latest
+    environment: &hub-env
+      NODE_ENV: production
+      PROXY_URI: ${RSSHUB_PROXY-http://app:8081}
+      PROXY_STRATEGY: all
+      CACHE_TYPE: memory
+      # custom parsers (/rsshub/transform/*) fetch user-supplied URLs; rsshub is not exposed outside the compose network
+      ALLOW_USER_SUPPLY_UNSAFE_DOMAIN: "true"
+
+  rss-bridge: &bridge
+    image: rssbridge/rss-bridge:latest
+    restart: unless-stopped
+    networks: [bridges]
+    environment:
+      RSSBRIDGE_PROXY_URL: ${RSSBRIDGE_PROXY-http://app:8081}
+      RSSBRIDGE_PROXY_BY_BRIDGE: "false"
+
+  # Separate connection pools and caches for explicit per-feed routes.
+  rsshub-direct:
+    <<: *hub
+    profiles: [feed-routes, feed-direct]
+    environment:
+      <<: *hub-env
+      PROXY_URI: http://app:8081
+  rsshub-tor:
+    <<: *hub
+    profiles: [feed-routes, feed-tor]
+    environment:
+      <<: *hub-env
+      PROXY_URI: http://app:8081
+  rsshub-proxy:
+    <<: *hub
+    profiles: [feed-routes, feed-proxy]
+    environment:
+      <<: *hub-env
+      PROXY_URI: http://app:8081
+  rss-bridge-direct:
+    <<: *bridge
+    profiles: [feed-routes, feed-direct]
+    environment:
+      RSSBRIDGE_PROXY_URL: http://app:8081
+      RSSBRIDGE_PROXY_BY_BRIDGE: "false"
+  rss-bridge-tor:
+    <<: *bridge
+    profiles: [feed-routes, feed-tor]
+    environment:
+      RSSBRIDGE_PROXY_URL: http://app:8081
+      RSSBRIDGE_PROXY_BY_BRIDGE: "false"
+  rss-bridge-proxy:
+    <<: *bridge
+    profiles: [feed-routes, feed-proxy]
+    environment:
+      RSSBRIDGE_PROXY_URL: http://app:8081
+      RSSBRIDGE_PROXY_BY_BRIDGE: "false"
+
+  ollama:
+    image: ollama/ollama:latest
+    volumes: [ollama:/root/.ollama]
+    # GPU: uncomment on a host with nvidia-container-toolkit
+    # deploy: { resources: { reservations: { devices: [{ driver: nvidia, count: all, capabilities: [gpu] }] } } }
+
+  # the embedding model is downloaded from the web UI (Settings → «Скачать модель»)
+
+  app:
+    build: .
+    networks: [default, bridges, tor-client]
+    volumes: [tor-config:/run/hypetrain]
+    ports: ["8080:8080"]
+    environment:
+      ADAPTER_PROXY: "1"
+      TOR_ADDRESS: tor:9050
+      TOR_CONFIG_DIR: /run/hypetrain
+      FEED_PROXIES: ${FEED_PROXIES-${FEED_PROXY-}}
+      FEED_PROXY_LIST: ${FEED_PROXY_LIST-}
+      DATABASE_URL: postgres://hype@postgres:5432/hype
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_USER: minio
+      MINIO_PASSWORD: ${MINIO_PASSWORD:?Set MINIO_PASSWORD}
+      MINIO_BUCKET: articles
+      # initial values only; afterwards edited in the web UI and stored in Postgres
+      RSSBRIDGE_URL: http://rss-bridge
+      RSSHUB_URL: http://rsshub:1200
+      OLLAMA_URL: http://ollama:11434
+      EMBED_MODEL: qwen3-embedding:4b
+      CRON: "*/30 * * * *"
+    depends_on:
+      tor: { condition: service_started }
+      postgres: { condition: service_healthy }
+      minio: { condition: service_healthy }
+      rsshub: { condition: service_started }
+      ollama: { condition: service_started }
+    restart: unless-stopped
+
+networks:
+  tor-client:
+  bridges:
+
+volumes:
+  tor-data:
+  tor-config:
+  pg:
+  minio:
+  ollama:

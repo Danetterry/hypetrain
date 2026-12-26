@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="/favicon.ico?v=ht2" sizes="16x16 32x32 48x48" />
+    <link rel="icon" href="/favicon.svg?v=ht2" type="image/svg+xml" sizes="any" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=ht2" sizes="180x180" />
+    <title>Hypetrain</title>
+    <script>
+      try {
+        document.documentElement.dataset.theme = localStorage.getItem('hypetrain.theme') === 'dark' ? 'dark' : 'light';
+      } catch {}
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,1130 @@
+<script>
+  import { fmt, date, ago, desc, feedName } from './format.js';
+  import { api, send } from './api.js';
+  import ProxyStatus from './ProxyStatus.svelte';
+  import Progress from './Progress.svelte';
+  import NumberControl from './NumberControl.svelte';
+  import AlgorithmSettings from './AlgorithmSettings.svelte';
+  import FolderTree from './FolderTree.svelte';
+  import { folderTree } from './folders.js';
+  import AddFeed from './AddFeed.svelte';
+  import Dashboard from './Dashboard.svelte';
+  import Reader from './Reader.svelte';
+  import Icon from './Icon.svelte';
+
+  import { onMount } from 'svelte';
+  import { fly } from 'svelte/transition';
+  import { flip } from 'svelte/animate';
+  import { Spring, prefersReducedMotion } from 'svelte/motion';
+  import { cubicOut } from 'svelte/easing';
+
+  const reduce = $derived(prefersReducedMotion.current);
+  const t = (ms) => (reduce ? 0 : ms);
+
+  const views = [
+    ['read', 'Чтение'],
+    ['dash', 'Дашборд'],
+    ['add', 'Добавить фид'],
+    ['settings', 'Настройки'],
+  ];
+  let view = $state(views.some(([v]) => '#' + v === location.hash) ? location.hash.slice(1) : 'read');
+  $effect(() =>
+    history.replaceState(null, '', location.pathname + location.search + (view === 'read' ? '' : '#' + view)),
+  );
+  let source = $state('all');
+  let stats = $state(null);
+  let articles = $state([]);
+  let feeds = $state([]);
+  let health = $state(null);
+  let progressHeight = $state(0);
+  let cfg = $state(null);
+  let mapRevision = $state(0);
+  let q = $state('');
+  let sort = $state('rank');
+  let showSeed = $state(false);
+  let sel = $state(null);
+  // rating in tenths, Letterboxd-style: the pointer's x over the stars picks 1.0–5.0, a spring eases the fill
+  let preview = $state(null);
+  let popped = $state(0);
+  const fill = new Spring(0, { stiffness: 0.12, damping: 0.42 });
+  $effect(() => {
+    fill.set(preview ?? sel?.article.user_rating ?? 0, { instant: reduce });
+  });
+  const clamp = (v) => Math.min(5, Math.max(1, Math.round(v * 10) / 10));
+  const pick = (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return clamp(Math.ceil(((e.clientX - r.left) / r.width) * 50) / 10);
+  };
+  const nudge = (e, a) => {
+    if (e.key === 'Enter' && preview != null) return rate(preview);
+    const d = { ArrowRight: 0.1, ArrowUp: 0.1, ArrowLeft: -0.1, ArrowDown: -0.1, PageUp: 1, PageDown: -1 }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    preview = clamp((preview ?? a.user_rating ?? 3) + d);
+  };
+  let editing = $state(null);
+  function showAddFeed(feed = null) {
+    editing = feed;
+    view = 'add';
+    menu = false;
+  }
+  let menu = $state(false);
+
+  let finder = $state();
+  let error = $state('');
+  let dark = $state(document.documentElement.dataset.theme === 'dark');
+  function switchTheme(event) {
+    if (reduce || !document.startViewTransition) return applyTheme();
+    const rect = event.currentTarget.getBoundingClientRect();
+    const root = document.documentElement;
+    root.style.setProperty('--theme-x', rect.left + rect.width / 2 + 'px');
+    root.style.setProperty('--theme-y', rect.top + rect.height / 2 + 'px');
+    document.startViewTransition(applyTheme);
+  }
+  function applyTheme() {
+    dark = !dark;
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    try {
+      localStorage.setItem('hypetrain.theme', document.documentElement.dataset.theme);
+    } catch {
+      error = 'Не удалось сохранить тему в браузере';
+    }
+  }
+  let notice = $state('');
+  $effect(() => {
+    const title = view === 'add' && editing ? 'Редактировать фид' : views.find(([id]) => id === view)[1];
+    document.title = title + ' · Hypetrain';
+  });
+  let timer;
+  function notify(text) {
+    clearTimeout(timer);
+    notice = text;
+    timer = setTimeout(() => (notice = ''), 3500);
+  }
+  let pending = $state({});
+  async function act(fn, name = 'Фид') {
+    if (pending[name]) return;
+    pending[name] = true;
+    notice = error = '';
+    try {
+      await fn();
+    } catch (e) {
+      error = name + ' — ' + e.message;
+    } finally {
+      pending[name] = false;
+    }
+  }
+
+  // Only visible positions in the unfiltered rank view count as impressions.
+  const sessionID = () =>
+    Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(16).padStart(8, '0')).join('');
+  let session = $state(sessionID());
+  let slate = $state('');
+  const tracking = $derived(view === 'read' && sort === 'rank' && source === 'all' && !q.trim() && !menu);
+  const reasons = { rank: 'По интересам', diversity: 'Разнообразие', control: 'Контроль', thompson: 'Исследование' };
+  const seen = new Set();
+  const visible = new Set();
+  let flushTimer;
+  let online = $state(!document.hidden);
+  async function flushImpressions() {
+    const ids = [...visible];
+    visible.clear();
+    if (!ids.length) return;
+    const key = slate;
+    try {
+      await send('POST', '/impressions', { session: key, ids });
+      delete failures['Показы'];
+    } catch (e) {
+      if (key === slate) {
+        ids.forEach((id) => seen.delete(id));
+        failures['Показы'] = e.message;
+      }
+    }
+  }
+  function track(id) {
+    if (!slate || seen.has(id) || !online) return;
+    seen.add(id);
+    visible.add(id);
+    clearTimeout(flushTimer);
+    flushTimer = setTimeout(flushImpressions, 120);
+  }
+  function watch(node, value) {
+    let id = value?.id;
+    let timer;
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        clearTimeout(timer);
+        if (id != null && entry.intersectionRatio >= 0.5 && !document.hidden) {
+          timer = setTimeout(() => {
+            if (id != null && !document.hidden) track(id);
+          }, 350);
+        }
+      },
+      { threshold: 0.5 },
+    );
+    io.observe(node);
+    return {
+      update(next) {
+        clearTimeout(timer);
+        id = next?.id;
+        io.disconnect();
+        if (id != null) io.observe(node);
+      },
+      destroy() {
+        clearTimeout(timer);
+        io.disconnect();
+      },
+    };
+  }
+  let progress = $state(null);
+  const busy = $derived(progress?.running || progress?.pulling);
+  let polling = false;
+  async function poll() {
+    if (polling) return;
+    polling = true;
+    try {
+      const status = await api('/progress');
+      const completed = busy && !status.running && !status.pulling;
+      progress = status;
+      delete failures['Прогресс'];
+      if (completed) await load();
+    } catch (e) {
+      failures['Прогресс'] = e.message;
+    } finally {
+      polling = false;
+    }
+  }
+  let failures = $state({});
+  let updated = $state('');
+  let loading = $state(true);
+  let refreshId = 0;
+  let original = $state('');
+  let dirty = $derived(cfg && JSON.stringify(cfg) !== original);
+  function setConfig(data) {
+    original = JSON.stringify(data);
+    cfg = data;
+  }
+  async function load(seed = showSeed, manual = false) {
+    const id = ++refreshId;
+    loadScope();
+    if (manual) {
+      void flushImpressions();
+      session = sessionID();
+    }
+    const requested = session + (seed ? '-seed' : '');
+    loading = true;
+    const resources = [
+      [
+        'Статистика',
+        '/stats',
+        (data) => {
+          if (stats?.running && !data.running && !data.runs?.[0]?.error && !data.job_error)
+            notify('Обработка завершена');
+          stats = data;
+          if (!polling && data.progress) progress = data.progress;
+        },
+      ],
+      [
+        'Статьи',
+        '/articles?seed=' + seed + '&session=' + requested,
+        (data) => {
+          if (slate !== requested) {
+            seen.clear();
+            visible.clear();
+            slate = requested;
+          }
+          articles = data ?? [];
+          const current = articles.find((a) => a.id === sel?.article.id);
+          if (current) {
+            sel.article = current;
+            if (sel.fromSession && current.position) sel.fromSession = requested;
+            else if (!current.position) sel.fromSession = '';
+          }
+        },
+      ],
+      ['Папки', '/folders', (data) => (paths = data ?? [])],
+      ['Фиды', '/feeds', (data) => (feeds = data ?? [])],
+      ['Сервисы', '/health', (data) => (health = data)],
+    ];
+    if (!cfg || ((manual || failures['Настройки']) && !dirty && !pending['Настройки'])) {
+      const before = original;
+      resources.push([
+        'Настройки',
+        '/settings',
+        (data) => {
+          if (!dirty && original === before) setConfig(data);
+        },
+      ]);
+    }
+    await Promise.all(
+      resources.map(async ([name, path, apply]) => {
+        try {
+          const data = await api(path);
+          if (id !== refreshId) return;
+          apply(data);
+          delete failures[name];
+        } catch (e) {
+          if (id === refreshId) failures[name] = e.message;
+        }
+      }),
+    );
+    if (id !== refreshId) return;
+    loading = false;
+    if (!Object.keys(failures).length) {
+      updated = new Date().toLocaleTimeString('ru');
+      if (manual) mapRevision++;
+      if (manual) notify('Данные обновлены');
+    }
+  }
+  const storageFull = (f) => f.last_error?.includes('Storage backend has reached its minimum free drive threshold');
+  const blockedFeeds = $derived(feeds.filter(storageFull).map(feedName));
+  const problems = $derived(
+    [
+      ...Object.entries(failures).map(([name, msg]) => name + ' — ' + msg),
+      ...services.filter(([, err]) => err).map(([name, err]) => name + ' — ' + err),
+      blockedFeeds.length > 0 &&
+        'В MinIO не хватает места для новых статей. Освободите место на диске и повторите обработку. Фиды — ' +
+          blockedFeeds.join(', '),
+      ...feeds.filter((f) => f.last_error && !storageFull(f)).map((f) => feedName(f) + ' — ' + f.last_error),
+      stats?.job_error && 'Обработка — ' + stats.job_error,
+      health?.pull_error && !health.pulling && 'Загрузка модели — ' + health.pull_error,
+      stats?.runs?.[0]?.error && 'Последний запуск — ' + stats.runs[0].error,
+    ].filter(Boolean),
+  );
+  let dismissed = $state('');
+  let issueKey = $derived(problems.join('\n'));
+  $effect(() => {
+    if (!issueKey) dismissed = '';
+  });
+  onMount(() => {
+    load();
+    const visibility = () => (online = !document.hidden);
+    document.addEventListener('visibilitychange', visibility);
+    const fast = setInterval(() => {
+      if (online && (busy || failures['Прогресс'])) poll();
+    }, 1000);
+    const interval = setInterval(() => {
+      if (!loading) load();
+    }, 10000);
+    return () => {
+      clearInterval(interval);
+      clearInterval(fast);
+      clearTimeout(flushTimer);
+      document.removeEventListener('visibilitychange', visibility);
+      clearTimeout(timer);
+    };
+  });
+
+  let reader = $state();
+  let opening = $state(null);
+  let request = 0;
+  function closeReader() {
+    autoOpened = true;
+    request++;
+    opening = sel = preview = null;
+  }
+  async function open(id, fromDashboard = false) {
+    const version = ++request;
+    const match = (fromDashboard ? articles : list).find((a) => a.id === id);
+    const fromSession = !fromDashboard && tracking && match?.position ? slate : '';
+    if (fromSession && online) track(id);
+    opening = id;
+    notice = error = '';
+    try {
+      const data = await api('/articles/' + id);
+      if (version !== request) return;
+      sel = { ...data, article: match ?? data.article, fromSession };
+      preview = null;
+      popped = 0;
+      if (reader) reader.scrollTop = 0;
+    } catch (e) {
+      if (version === request) error = 'Не удалось открыть статью — ' + e.message;
+    } finally {
+      if (version === request) opening = null;
+    }
+  }
+  let autoOpened = $state(false);
+  $effect(() => {
+    if (view !== 'read' || autoOpened || sel || opening || !list.length || !matchMedia('(min-width: 1100px)').matches)
+      return;
+    autoOpened = true;
+    open(list[0].id);
+  });
+  const openFrom = (id) => {
+    autoOpened = true;
+    view = 'read';
+    open(id, true);
+  };
+  const rate = (n) =>
+    act(async () => {
+      const id = sel.article.id;
+      try {
+        await send('POST', '/articles/' + id + '/rating', { rating: n, session: sel.fromSession });
+        if (sel?.article.id === id) {
+          sel.article.user_rating = n;
+          popped++;
+        }
+        load();
+      } finally {
+        if (sel?.article.id === id) preview = null;
+      }
+    }, 'Оценка');
+  const trigger = (path) =>
+    act(async () => {
+      await send('POST', path);
+      await poll();
+      notify({ '/run': 'Запуск', '/pull': 'Скачивание модели', '/rescore': 'Пересчёт' }[path] + ' — запрос принят');
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      await load();
+    }, 'Запуск');
+  const delFeed = (f) =>
+    confirm(`Удалить ${f.route} вместе со статьями?`) &&
+    act(async () => {
+      await send('DELETE', '/feeds/' + f.id);
+      if (sel?.article.feed_id === f.id) closeReader();
+      if (source === f.id || (source === 'folder:' && tree.nodes.get('')?.members.length === 1)) source = 'all';
+      if (view === 'add' && editing?.id === f.id) goSource('all');
+      notify('Фид удалён');
+      load();
+    });
+  const saveCfg = () =>
+    act(async () => {
+      const before = JSON.parse(original);
+      const reembed =
+        before.embed_model !== cfg.embed_model ||
+        before.embed_max_chars !== cfg.embed_max_chars ||
+        before.ollama_url !== cfg.ollama_url;
+      if (
+        reembed &&
+        stats?.embedded &&
+        !confirm('Сохранить настройки и очистить старые векторы? Перестроение потребует нового запуска.')
+      )
+        return;
+      setConfig(await send('PUT', '/settings', cfg));
+      session = sessionID();
+      if (reembed) closeReader();
+      delete failures['Настройки'];
+      notify(reembed ? 'Настройки сохранены. Загрузите модель или запустите обработку.' : 'Настройки сохранены');
+      load();
+    }, 'Настройки');
+  const limits = { embed_max_chars: 100, knn_k: 1, min_train: 2, ridge_lambda: 0, outlier_sigma: 0.000001 };
+  let mobile = $state(innerWidth < 768);
+  let scroller = $state();
+
+  let position = $derived(list.findIndex((a) => a.id === (opening ?? sel?.article.id)));
+  function stepArticle(step) {
+    const next = list[Math.max(0, position + step)];
+    if (next) {
+      open(next.id);
+      scroller?.children[list.indexOf(next)]?.scrollIntoView({
+        block: 'nearest',
+        behavior: reduce ? 'instant' : 'smooth',
+      });
+    }
+  }
+  function goSource(id) {
+    closeReader();
+    q = '';
+    source = id;
+    scoped = [];
+    loadScope();
+    view = 'read';
+    menu = false;
+    autoOpened = false;
+    if (scroller) scroller.scrollTop = 0;
+  }
+
+  // sources, Feedbin-style: smart lists, then one entry per feed
+  const smart = [
+    ['all', 'Все статьи', () => true, 'Посты из всех фидов'],
+    ['outliers', 'Выбросы', (a) => a.is_outlier, 'Посты, непохожие на всё прочитанное'],
+    ['unrated', 'Ждут оценки', (a) => a.user_rating == null, 'Посты без вашей оценки'],
+    ['rated', 'Мои оценки', (a) => a.user_rating != null, 'Посты, которые вы оценили'],
+  ];
+  let paths = $state([]);
+  const tree = $derived(folderTree(paths, feeds));
+  const folders = $derived(tree.paths);
+  const activePath = $derived(typeof source === 'string' && source.startsWith('folder:') ? source.slice(7) : '');
+  const activeFolder = $derived(activePath && tree.nodes.get(activePath));
+  function folderChanged(old, target, remap) {
+    if (old) {
+      paths = paths.map(remap);
+      for (const feed of feeds) if (feed.folder) feed.folder = remap(feed.folder);
+      if (activePath) source = 'folder:' + remap(activePath);
+      addFeedForm?.renameFolder(remap);
+    } else {
+      paths = [...paths, target];
+      goSource('folder:' + target);
+    }
+    load();
+  }
+  let addFeedForm = $state();
+  function removeFolder(node) {
+    act(async () => {
+      await send('DELETE', '/folders', { path: node.path });
+      goSource(node.parent ? 'folder:' + node.parent.path : 'all');
+      load();
+    }, 'Папка');
+  }
+  const activeSmart = $derived(smart.find(([id]) => id === source));
+  const activeFeed = $derived(feeds.find((f) => f.id === source));
+  const breadcrumb = $derived(activeFeed?.folder || activeFolder?.parent?.path);
+  const sourceTitle = $derived(activeSmart?.[1] ?? (typeof source === 'number'
+    ? (activeFeed ? feedName(activeFeed) : 'Фид') : activeFolder?.label || activePath || 'Без папки'));
+  const count = (s) => articles.filter(smart.find(([id]) => id === s)[2]).length;
+
+  // Keep the global recommendations and their counters separate from scoped results.
+  let scoped = $state([]);
+  let scopeLoading = $state(false);
+  let scopeRequest = 0;
+  async function loadScope() {
+    const id = ++scopeRequest;
+    scopeLoading = !activeSmart;
+    delete failures['Подборка'];
+    if (activeSmart) return;
+    const query = typeof source === 'number' ? 'feed_id=' + source : 'folder=' + encodeURIComponent(source.slice(7));
+    try {
+      const data = await api('/articles?' + query);
+      if (id === scopeRequest) scoped = data ?? [];
+    } catch (e) {
+      if (id === scopeRequest) failures['Подборка'] = e.message;
+    } finally {
+      if (id === scopeRequest) scopeLoading = false;
+    }
+  }
+  const byDate = (a, b) => new Date(b.published_at) - new Date(a.published_at);
+  // The API freezes exploration and MMR within a reading session.
+  const sorts = {
+    rank: () => 0,
+    novelty: desc('nn_dist'),
+    date: byDate,
+  };
+  const sortNames = [
+    ['rank', 'Ранг', 'по итоговому рейтингу'],
+    ['novelty', 'Новизна', 'по новизне'],
+    ['date', 'Дата', 'по дате публикации'],
+  ];
+  const list = $derived(
+    (activeSmart ? articles.filter(activeSmart[2]) : scoped)
+      .filter((a) => a.title.toLowerCase().includes(q.trim().toLowerCase()))
+      .sort(sorts[sort]),
+  );
+  // j / k walk the list like Feedbin, 1–5 rate the open article, Ctrl K jumps to search
+
+  function keys(e) {
+    if (e.target.closest('dialog')) return;
+    if (e.key === 'Escape') {
+      if (menu) menu = false;
+      else if (view === 'read') closeReader();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.code === 'KeyK') {
+      e.preventDefault();
+      menu = false;
+      view = 'read';
+      if (innerWidth < 1100) closeReader();
+      return setTimeout(() => finder?.focus());
+    }
+    if (view !== 'read' || menu || e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, textarea, select'))
+      return;
+    if (sel && !opening && /^[1-5]$/.test(e.key)) return rate(+e.key);
+    const step = { KeyJ: 1, KeyK: -1 }[e.code];
+    if (step) stepArticle(step);
+  }
+
+  const fields = [
+    ['cron', 'Расписание (cron)', 'text', 'Минута, час, день месяца, месяц, день недели', 0],
+    ['rsshub_url', 'RSSHub URL', 'url', 'Источник JSON Feed', 0],
+    ['ollama_url', 'Ollama URL', 'url', 'Сервер эмбеддингов', 0],
+    ['embed_model', 'Embedding-модель', 'text', 'При смене модели все векторы пересчитаются', 0],
+    ['embed_max_chars', 'Макс. символов в эмбеддинг', 'number', 'Лимит длины текста статьи', 1],
+    ['knn_k', 'k соседей (KNN)', 'number', '1–100', 1],
+    ['min_train', 'Обучающих оценок для Ridge', 'number', 'Плюс минимум 3 оценки для проверки', 1],
+    ['ridge_lambda', 'λ ridge-регрессии', 'number', 'Регуляризация метаданных', 1],
+    ['outlier_sigma', 'Порог выброса, σ', 'number', 'mean + σ·stddev расстояния до соседа', 1],
+  ];
+  const services = $derived([
+    ['Ollama', health?.ollama, 'считает эмбеддинги'],
+    ['RSSHub', health?.rsshub, 'отдаёт фиды'],
+  ]);
+</script>
+
+<svelte:window
+  onresize={() => {
+    mobile = innerWidth < 768;
+    if (!mobile) menu = false;
+  }}
+  onkeydown={keys}
+/>
+
+{#snippet starRow(cls)}
+  {#each [1, 2, 3, 4, 5] as _}<Icon name="star_fill" class="{cls} flex-none" />{/each}
+{/snippet}
+
+{#snippet dotStatus(bad, unknown)}
+  <span class="size-2 flex-none rounded-full {unknown ? 'bg-off' : bad ? 'bg-error' : 'bg-ok'}"></span>
+{/snippet}
+
+{#snippet pageHead(title, badge, sub)}
+  <div class="flex flex-col gap-2">
+    <div class="flex flex-wrap items-center gap-3">
+      <h1 class="m-0 text-[26px] font-semibold tracking-[-0.01em]">{title}</h1>
+      {#if badge}<span class="pill num page-badge">{badge}</span>{/if}
+    </div>
+    <p class="m-0 text-mute text-[16px]">{sub}</p>
+  </div>
+{/snippet}
+
+<div class="shell">
+  <header class="mobile-bar">
+    <button class="icon-btn" onclick={() => (menu = !menu)} aria-label="Меню" aria-expanded={menu}>
+      {#if menu}<Icon name="close" />{:else}<Icon name="menu" />{/if}
+    </button>
+    <strong>Hypetrain</strong>
+  </header>
+  <nav aria-label="Основная навигация" class:expanded={menu}>
+    <div class="brand"><strong>Hypetrain</strong></div>
+    <div class="nav-scroll">
+      <div class="section-label">Чтение</div>
+      {#each smart as [id, label], i}
+        {@const icon = ['menu_book', 'interests', 'schedule', 'star'][i]}
+        <button
+          class="navi press-whole"
+          aria-current={view === 'read' && source === id ? 'page' : undefined}
+          onclick={() => goSource(id)}
+        >
+          <Icon name={icon} size={20} /><span class="flex-1">{label}</span><span class="num">{count(id)}</span>
+        </button>
+      {/each}
+      <FolderTree {tree} {activePath} selected={view === 'read' ? source : null} {loading}
+        failed={failures['Фиды']} {goSource} {showAddFeed} {delFeed} onChange={folderChanged} />
+      <button
+        class="navi press-whole text-mute"
+        aria-current={view === 'add' && !editing ? 'page' : undefined}
+        onclick={() => showAddFeed()}
+      >
+        <Icon name="add" size={20} />Добавить фид
+      </button>
+    </div>
+    <div class="nav-foot">
+      {#each [['dash', 'Дашборд', 'dashboard'], ['settings', 'Настройки', 'settings']] as [id, label, icon]}
+        <button
+          class="navi press-whole"
+          aria-current={view === id ? 'page' : undefined}
+          onclick={() => {
+            view = id;
+            menu = false;
+          }}
+        >
+          <Icon name={icon} size={20} />{label}
+          {#if id === 'settings' && dirty}<span class="badge badge-sm">Изменено</span>{/if}
+        </button>
+      {/each}
+      <div class="sync">
+        <button
+          class="icon-btn"
+          aria-label="Обновить"
+          title="Обновить данные и собрать новую подборку"
+          disabled={loading}
+          onclick={() => load(showSeed, true)}
+        >
+          <Icon name="refresh" size={17} class={loading ? 'animate-spin' : ''} />
+        </button>
+        <button
+          class="flex-1 text-left min-w-0 text-sm"
+          title={stats?.next_run ? 'Следующий запуск ' + date(stats.next_run) : 'Обновление данных'}
+          onclick={() => {
+            dismissed = '';
+            if (!issueKey) view = 'dash';
+            menu = false;
+          }}
+        >
+          {#if issueKey}<span class="text-error">Ошибки ({problems.length})</span>
+          {:else if busy}{progress.pulling ? 'Загрузка модели' : progress.work?.stage || 'Идёт обработка'}
+          {:else if loading}Обновление…
+          {:else}<span class="text-mute">Обновлено {updated}</span>{/if}
+        </button>
+        <button
+          class="btn btn-primary btn-square"
+          disabled={busy || pending['Запуск']}
+          aria-label="Запустить"
+          title="Запустить обработку"
+          onclick={() => trigger('/run')}
+        >
+          <Icon name="play_arrow_fill" size={20} />
+        </button>
+      </div>
+    </div>
+  </nav>
+  <div class="messages">
+    {#if error || (issueKey && dismissed !== issueKey)}
+      <div class="alert alert-error" role="alert" in:fly={{ y: 12, duration: t(240) }}>
+        <Icon name="warning" size={19} />
+        <div class="min-w-0 max-h-36 overflow-auto wrap-anywhere">
+          {#if error}{error}{:else}
+            {#each problems as problem}<p>{problem}</p>{/each}
+            {#if blockedFeeds.length}
+              <button class="underline mr-3" disabled={busy || pending['Запуск']} onclick={() => trigger('/run')}>
+                {pending['Запуск'] ? 'Запускаем…' : busy ? 'Идёт обработка…' : 'Повторить обработку'}
+              </button>
+            {/if}
+            <button class="underline" disabled={loading} onclick={() => load(showSeed, true)}>Проверить снова</button>
+          {/if}
+        </div>
+        <button
+          aria-label="Закрыть уведомление"
+          class="icon-btn"
+          onclick={() => {
+            if (error) error = '';
+            else dismissed = issueKey;
+          }}
+        >
+          <Icon name="close" size={18} />
+        </button>
+      </div>
+    {:else if notice}
+      <div class="alert pointer-events-none" role="status" transition:fly={{ y: 12, duration: t(240) }}>
+        <Icon name="check" size={18} class="text-ok" />{notice}
+      </div>
+    {/if}
+  </div>
+  <main inert={menu && mobile} class:reading={view === 'read'}>
+    {#if view === 'add'}
+      <div class="sticky top-0 z-20" bind:clientHeight={progressHeight}><Progress status={progress} /></div>
+    {:else if view !== 'read'}<Progress status={progress} />{/if}
+    {#if view === 'read'}
+      <section
+        class="posts"
+        class:concealed={!!sel}
+        aria-label="Список статей"
+        in:fly={{ x: -12, duration: t(280), easing: cubicOut }}
+      >
+        <Progress status={progress} />
+        <div class="posts-head">
+          {#if breadcrumb}
+            <div class="folder-crumbs">
+              {#each breadcrumb.split('/') as part, i}
+                {@const path = breadcrumb.split('/').slice(0, i + 1).join('/')}
+                {#if i}<span aria-hidden="true">/</span>{/if}
+                <button title={path} onclick={() => goSource('folder:' + path)}>{part}</button>
+              {/each}
+            </div>
+          {/if}
+          <h1 title={sourceTitle} class="truncate">{sourceTitle}</h1>
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-bold text-lg">Посты · {list.length}</span>
+            <label class="flex items-center gap-2 text-mute text-sm cursor-pointer">
+              <input
+                type="checkbox"
+                class="toggle toggle-xs"
+                bind:checked={showSeed}
+                onchange={(e) => load(e.currentTarget.checked)}
+              /> Датасет
+            </label>
+          </div>
+          <label class="input w-full mt-4">
+            <Icon name="search" size={17} />
+            <input
+              type="search"
+              placeholder="Поиск по заголовку"
+              aria-label="Поиск по заголовку"
+              bind:value={q}
+              bind:this={finder}
+            />
+            <kbd class="hidden md:inline kbd kbd-sm">Ctrl K</kbd>
+          </label>
+          <div class="sort" role="group" aria-label="Сортировка">
+            {#each sortNames as [id, label, hint]}
+              <button title={hint} onclick={() => (sort = id)} aria-pressed={sort === id}>
+                <span class="press-content">{label}</span>
+              </button>
+            {/each}
+          </div>
+        </div>
+        <div class="overflow-y-auto flex-1" bind:this={scroller}>
+          {#each list as a (a.id)}
+            <button
+              class="post"
+              use:watch={tracking && online && a.position ? { id: a.id, slate } : null}
+              aria-current={sel?.article.id === a.id}
+              onclick={() => open(a.id)}
+              animate:flip={{ duration: t(300), easing: cubicOut }}
+            >
+              <span class="press-content">
+                <span class="flex items-center gap-2">
+                  <b class="flex-1 truncate">{a.feed || a.author || 'Датасет'}</b>
+                  <small>{ago(a.published_at)}</small>
+                </span>
+                <span class="line-clamp-2">{a.title}</span>
+                <small class="flex gap-2 items-center flex-wrap">
+                  {#if opening === a.id}<span class="loading loading-xs"></span>Открываем…
+                  {:else}
+                    <Icon name="star_fill" size={16} />{a.final_score == null
+                      ? a.embedded
+                        ? 'Нет прогноза'
+                        : 'В очереди'
+                      : fmt(a.final_score, 2)}
+                    {#if a.selection_reason && tracking && a.selection_reason !== 'rank'}
+                      · {reasons[a.selection_reason]}{/if}
+                    {#if a.is_outlier}
+                      · Выброс{/if}
+                    {#if a.user_rating != null}<span class="ml-auto">Моя оценка {fmt(a.user_rating, 1)}</span>{/if}
+                  {/if}
+                </small>
+              </span>
+            </button>
+          {:else}
+            <div class="px-5 py-6 text-mute">
+              {#if failures[activeSmart ? 'Статьи' : 'Подборка']}Не удалось загрузить статьи. <button class="underline" onclick={() => load()}>
+                  Повторить
+                </button>
+              {:else if loading || scopeLoading}<span class="loading loading-sm"></span> Загружаем статьи…
+              {:else if activeFolder && !activeFolder.members.length && !activeFolder.children.length}
+                <p class="mb-3">Папка пока пуста.</p>
+                <button class="btn" onclick={() => showAddFeed()}>Добавить фид</button>
+                <button class="btn" onclick={() => removeFolder(activeFolder)}>Удалить папку</button>
+              {:else if q}Ничего не найдено. <button class="underline" onclick={() => (q = '')}>Очистить поиск</button>
+              {:else if articles.length}В этой подборке пока нет статей.
+              {:else if !feeds.length}<button class="btn btn-primary" onclick={() => showAddFeed()}>
+                  Добавить первый фид
+                </button>
+              {:else}<button class="btn" disabled={busy || pending['Запуск']} onclick={() => trigger('/run')}>
+                  {stats?.running ? 'Получаем статьи…' : 'Загрузить статьи'}
+                </button>{/if}
+            </div>
+          {/each}
+        </div>
+      </section>
+      <article class:concealed={!sel} bind:this={reader} aria-busy={!!opening}>
+        {#if sel}
+          {@const a = sel.article}
+          {@const shown = preview ?? a.user_rating}
+          <div class="min-[1100px]:hidden"><Progress status={progress} /></div>
+          <div class="reader-actions">
+            <button class="icon-btn" onclick={closeReader} aria-label="К списку">
+              <Icon name="chevron_left" size={20} />
+            </button>
+            <span class="flex-1"></span>
+            {#if opening}<span class="loading loading-sm"></span>{/if}
+            {#if a.url}<a class="btn btn-ghost" href={a.url} target="_blank" rel="noopener noreferrer">
+                Оригинал <Icon name="open_in_new" size={16} />
+              </a>{/if}
+            <button
+              class="icon-btn"
+              disabled={position < 1}
+              aria-label="Предыдущая статья"
+              onclick={() => stepArticle(-1)}
+            >
+              <Icon name="arrow_upward" size={18} />
+            </button>
+            <button
+              class="icon-btn"
+              disabled={position < 0 || position >= list.length - 1}
+              aria-label="Следующая статья"
+              onclick={() => stepArticle(1)}
+            >
+              <Icon name="arrow_downward" size={18} />
+            </button>
+          </div>
+          {#key a.id}
+            <div class="paper" in:fly={{ y: 18, duration: t(340), easing: cubicOut }}>
+              <div class="byline">
+                <strong>{a.author || a.feed}</strong>
+                <span>{a.author && a.feed && a.feed !== a.author ? a.feed + ' · ' : ''}{date(a.published_at)}</span>
+              </div>
+              <Reader item={sel.item} title={a.title} {dark} />
+              <div class="post-rating">
+                <h2>Оцените пост</h2>
+                <div
+                  role="slider"
+                  tabindex="0"
+                  aria-label="Моя оценка"
+                  aria-valuemin="1"
+                  aria-valuemax="5"
+                  aria-valuenow={shown ?? 1}
+                  aria-valuetext={shown == null ? 'нет оценки' : `${shown.toFixed(1)} из 5`}
+                  class="relative flex py-2.5 cursor-pointer touch-none select-none rounded-lg transition-transform duration-300 ease-[cubic-bezier(.34,1.56,.64,1)] hover:scale-[1.04] active:scale-[0.98]"
+                  onpointermove={(e) => {
+                    if (e.pointerType === 'mouse' || e.buttons) preview = pick(e);
+                  }}
+                  onpointerdown={(e) => {
+                    if (e.button !== 0 || !e.isPrimary) return;
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    preview = pick(e);
+                  }}
+                  onpointerup={(e) => {
+                    if (e.currentTarget.hasPointerCapture(e.pointerId)) rate(pick(e));
+                  }}
+                  onpointercancel={() => (preview = null)}
+                  onpointerleave={() => (preview = null)}
+                  onkeydown={(e) => nudge(e, a)}
+                  onblur={() => (preview = null)}
+                >
+                  <span class="flex text-off">{@render starRow('size-[44px]')}</span>
+                  <span
+                    class="absolute inset-y-0 left-0 flex items-center overflow-hidden {preview != null
+                      ? 'text-star-soft'
+                      : 'text-star'} transition-colors duration-200"
+                    style="width:{Math.max(0, Math.min(100, (fill.current / 5) * 100))}%"
+                  >
+                    {#key popped}
+                      {#each [0, 1, 2, 3, 4] as k}
+                        <Icon
+                          name="star_fill"
+                          class="size-[44px] flex-none {popped ? 'star-pop' : ''}"
+                          style="animation-delay:{k * 55}ms"
+                        />
+                      {/each}
+                    {/key}
+                  </span>
+                </div>
+
+                <span class="num text-mute" role="status">
+                  {pending['Оценка']
+                    ? 'Сохраняем…'
+                    : shown == null
+                      ? 'Выберите от 1 до 5 звёзд'
+                      : (preview == null && popped ? 'Сохранено · ' : '') + fmt(shown, 1) + ' из 5'}
+                </span>
+                <span class="text-sm text-mute mt-4">
+                  Прогноз {fmt(a.final_score, 2)}
+                  {#if a.confidence != null}
+                    · Уверенность {Math.round(100 * a.confidence)}%{/if}
+                  {#if a.selection_reason}
+                    · {reasons[a.selection_reason]}{/if}
+                  <br />KNN {fmt(a.knn_score)} · NN {fmt(a.nn_dist, 3)}
+                </span>
+              </div>
+            </div>
+          {/key}
+        {:else}
+          <div class="empty-reader">
+            <Icon name="menu_book" size={42} />
+            <h2>{opening || loading ? 'Открываем…' : 'Выберите статью'}</h2>
+            <p><kbd class="kbd">J</kbd> <kbd class="kbd">K</kbd> листать · <kbd class="kbd">1–5</kbd> оценить</p>
+          </div>
+        {/if}
+      </article>
+    {:else if view === 'add'}
+      {#key editing}
+        <AddFeed bind:this={addFeedForm}
+          {folders}
+          defaultFolder={activePath}
+          proxyStatus={health?.feed_proxy}
+          {editing}
+          {progressHeight}
+          {pageHead}
+          {t}
+          onSaved={(feed, title) => {
+            if (feed && sel?.article.feed_id === feed.id) sel.article.feed = title;
+            load();
+            poll();
+          }}
+          {goSource}
+        />
+      {/key}
+    {:else if view === 'dash'}
+      <Dashboard
+        {stats}
+        {feeds}
+        {articles}
+        {cfg}
+        {health}
+        {services}
+        {failures}
+        {openFrom}
+        {goSource}
+        {mapRevision}
+        {pageHead}
+        {starRow}
+        {dotStatus}
+        {t}
+        {loading}
+        {trigger}
+        {pending}
+        onError={(msg) => (error = msg)}
+      />
+    {:else}
+      <form
+        id="cfg"
+        onsubmit={(e) => {
+          e.preventDefault();
+          saveCfg();
+        }}
+        in:fly={{ y: 10, duration: t(320), easing: cubicOut }}
+      >
+        <div
+          class="settings-head flex flex-wrap items-center justify-between gap-4 px-4 md:px-10 pt-7 pb-6 border-b border-line"
+        >
+          {@render pageHead('Настройки', '', 'Оформление, расписание, источники и параметры модели.')}
+          <span class="flex items-center gap-3">
+            <span aria-live="polite">
+              {#if pending['Настройки']}Сохранение…{:else if dirty}Есть изменения{/if}
+            </span>
+            <button class="btn btn-primary h-[46px]" disabled={!dirty || busy || pending['Настройки']}>
+              Сохранить
+            </button>
+          </span>
+        </div>
+
+        <div class="settings-grid px-4 md:px-10 pt-6 pb-12">
+          <div class="col-span-full">
+            <section class="card">
+              <h2 class="card-h"><Icon name="hub" />Сервисы</h2>
+              <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
+                {#each services as [name, err, role]}
+                  <div class="cell px-[22px] py-5 flex flex-col gap-2 min-w-0">
+                    <span class="text-mute text-sm">{name}</span>
+                    <span class="flex items-center gap-2.5 text-[22px] font-semibold">
+                      {@render dotStatus(err, health == null)}{failures['Сервисы']
+                        ? 'Нет связи'
+                        : health == null
+                          ? 'Проверка…'
+                          : err
+                            ? 'Недоступен'
+                            : 'Доступен'}
+                    </span>
+                    <span class="text-[13px] break-all {err ? 'text-star' : 'text-mute'}">{err || role}</span>
+                  </div>
+                {/each}
+                <div class="cell px-[22px] py-5 flex flex-col gap-2 min-w-0">
+                  <span class="text-mute text-sm">Модель</span>
+                  <span class="flex items-center gap-2.5 text-[22px] font-semibold min-w-0">
+                    {@render dotStatus(!health?.model_ready, health == null)}<span class="truncate">
+                      {health?.model || cfg?.embed_model || '—'}
+                    </span>
+                  </span>
+                  {#if health && !health.model_ready}
+                    <button
+                      type="button"
+                      class="btn h-9 self-start"
+                      disabled={dirty || busy || pending['Запуск']}
+                      onclick={() => trigger('/pull')}
+                    >
+                      {health.pulling ? 'Скачивается…' : 'Скачать в Ollama'}
+                    </button>
+                  {:else}
+                    <span class="text-mute text-[13px]">
+                      {health ? 'Загружена в Ollama' : 'Проверка…'}{health?.quantization
+                        ? ' · ' + health.quantization
+                        : ''}
+                    </span>
+                  {/if}
+                  {#if health?.pull_msg}<span class="text-mute text-[13px] break-all">{health.pull_msg}</span>{/if}
+                </div>
+              </div>
+              {#if health?.models?.length}<p class="m-0 px-[22px] py-3 border-t border-line text-mute text-[13px]">
+                  В Ollama: <span class="text-ink">{health.models.join(', ')}</span>
+                </p>{/if}
+              {#if health?.feed_proxy && !failures['Сервисы']}
+                <ProxyStatus status={health.feed_proxy} onupdate={(next) => (health.feed_proxy = next)} />
+              {/if}
+            </section>
+          </div>
+          <div class="grid min-w-0 gap-5">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={dark}
+              aria-label="Тёмная тема"
+              class="card flex-row items-center justify-between gap-4 px-5 py-4 text-left hover:bg-hover"
+              onclick={switchTheme}
+            >
+              <span class="press-content">
+                <Icon name="dark_mode" />
+                <span class="flex-1">
+                  <strong class="block">Тёмная тема</strong>
+                  <span class="text-sm text-mute">Сохраняется в этом браузере</span>
+                </span>
+                <span aria-hidden="true" class="toggle flex-none" aria-checked={dark}></span>
+              </span>
+            </button>
+
+            <section class="card">
+              <h2 class="card-h"><Icon name="schedule" />Расписание и источники</h2>
+              {#if cfg}
+                <div class="grid gap-4 p-5">
+                  {#each fields.filter((f) => f[4] === 0) as [key, label, type, hint]}
+                    <div class="min-w-0">
+                      <label for="setting-{key}" class="font-bold">{label}</label>
+                      {#if key === 'embed_model'}
+                        <div class="presets" role="group" aria-label="Размер Qwen3 Embedding">
+                          {#each [['0.6', '639 МБ'], ['4', '2,5 ГБ'], ['8', '4,7 ГБ']] as [size, weight]}
+                            {@const model = 'qwen3-embedding:' + size + 'b'}
+                            <button
+                              type="button"
+                              disabled={!!pending['Настройки']}
+                              aria-pressed={cfg[key] === model}
+                              onclick={() => (cfg[key] = model)}
+                            >
+                              <span class="press-content">
+                                <strong>{size}B</strong><span class="text-xs">{weight}</span>
+                              </span>
+                            </button>
+                          {/each}
+                        </div>
+                      {/if}
+                      <input
+                        {type}
+                        id="setting-{key}"
+                        name={key}
+                        required
+                        disabled={!!pending['Настройки']}
+                        bind:value={cfg[key]}
+                        aria-describedby="h-{key}"
+                        class="field mt-1.5 num"
+                      />
+                      <span id="h-{key}" class="block mt-1 text-mute text-sm">{hint}</span>
+                    </div>
+                  {/each}
+                </div>
+              {:else}
+                <p class="p-5 text-mute">{failures['Настройки'] ? 'Настройки недоступны' : 'Загрузка…'}</p>
+              {/if}
+            </section>
+            {#if cfg}
+              <section class="card">
+                <h2 class="card-h"><Icon name="memory" />Параметры модели</h2>
+                {#each fields.filter((f) => f[4] === 1) as [name, title, , hint]}
+                  <NumberControl
+                    {name}
+                    {title}
+                    {hint}
+                    min={limits[name]}
+                    max={name === 'knn_k' ? 100 : undefined}
+                    step={['embed_max_chars', 'knn_k', 'min_train'].includes(name) ? 1 : 'any'}
+                    disabled={!!pending['Настройки']}
+                    bind:value={cfg[name]}
+                  />
+                {/each}
+                <p class="text-mute text-sm p-5 border-t border-line">
+                  После сохранения начнётся пересчёт. Смена модели требует полного запуска.
+                </p>
+              </section>
+            {/if}
+          </div>
+          <div class="grid min-w-0 gap-5">
+            {#if cfg}<AlgorithmSettings bind:cfg disabled={!!pending['Настройки']} />{/if}
+            <section class="card">
+              <h2 class="card-h"><Icon name="play_arrow_fill" />Действия</h2>
+              <div class="flex flex-wrap items-center gap-3 p-[22px]">
+                <button type="button" class="btn" disabled={busy || pending['Запуск']} onclick={() => trigger('/run')}>
+                  Полный прогон
+                </button>
+                <button
+                  type="button"
+                  class="btn"
+                  disabled={pending['Запуск'] || busy}
+                  onclick={() => trigger('/rescore')}
+                >
+                  Пересчитать KNN и регрессию
+                </button>
+                <span class="text-mute text-sm">Прогон скачивает фиды, считает эмбеддинги и оценки.</span>
+              </div>
+            </section>
+          </div>
+        </div>
+      </form>
+    {/if}
+  </main>
+</div>

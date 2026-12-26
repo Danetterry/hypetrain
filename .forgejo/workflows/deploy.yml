@@ -1,0 +1,37 @@
+name: Deploy Hypetrain
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: hypetrain-deploy
+    steps:
+      - uses: https://code.forgejo.org/actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Build, deploy and check API
+        shell: bash
+        env:
+          REVISION: ${{ github.sha }}
+          COMPOSE_PROJECT_NAME: hypetrain
+        run: |
+          set -euo pipefail
+          if [[ "$(git rev-parse HEAD)" != "$REVISION" ]]; then
+            echo "main has advanced, skipping outdated deployment"
+            exit 0
+          fi
+
+          if [[ -f /etc/hypetrain/deploy.env ]]; then
+            export COMPOSE_ENV_FILES=/etc/hypetrain/deploy.env
+          fi
+          docker compose config --quiet
+          docker compose up -d --build --wait --wait-timeout 180
+          curl --fail --silent --show-error --retry 30 --retry-all-errors \
+            --retry-delay 2 --max-time 5 --output /dev/null \
+            http://127.0.0.1:8080/api/progress
