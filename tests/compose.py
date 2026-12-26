@@ -8,18 +8,37 @@ from pathlib import Path
 
 compose = shlex.split(os.getenv("COMPOSE_CMD", "docker compose"))
 env = dict(PATH=os.environ["PATH"], POSTGRES_PASSWORD="fixture", MINIO_PASSWORD="fixture")
-for profile, extra in [("", []), ("feed-direct", ["direct"]), ("feed-tor", ["tor"]),
-                       ("feed-routes", ["direct", "tor"]), ("*", ["direct", "tor"])]:
+root = Path(__file__).resolve().parents[1]
+
+
+def config(profile="", **overrides):
     command = compose + ["--env-file", os.devnull]
     if profile:
         command.extend(["--profile", profile])
-    config = subprocess.check_output(command + ["config", "--format", "json"],
-                                     cwd=Path(__file__).resolve().parents[1], env=env)
-    services = json.loads(config)["services"]
+    output = subprocess.check_output(command + ["config", "--format", "json"],
+                                     cwd=root, env={**env, **overrides})
+    return json.loads(output)["services"]
+
+
+# feed-proxy used to be required. Existing invocations must still work.
+for profile, extra in [("", []), ("feed-proxy", []), ("feed-direct", ["direct"]),
+                       ("feed-tor", ["tor"]), ("feed-routes", ["direct", "tor"]),
+                       ("*", ["direct", "tor"])]:
+    services = config(profile)
     for name, service in services.items():
         if "image" in service:
             assert re.search(r"@sha256:[0-9a-f]{64}$", service["image"]), name
+            assert ":latest" not in service["image"], name
+    assert "-pg17@" in services["postgres"]["image"]
+    assert services["minio"]["image"].startswith("cgr.dev/chainguard/minio@")
+    for service, volume, target in [("postgres", "pg", "/var/lib/postgresql/data"),
+                                    ("minio", "minio", "/data")]:
+        assert any(v["source"] == volume and v["target"] == target
+                   for v in services[service]["volumes"]), service
     app = services["app"]
+    assert app["environment"]["ADAPTER_PROXY"] == "1"
+    assert app["environment"]["XRAY_ADDRESS"] == "xray:1080"
+    assert "xray-client" in app["networks"] and "xray-client" in services["xray"]["networks"]
     for base, network, key in [("rsshub", "default", "PROXY_URI"),
                                ("rss-bridge", "bridges", "RSSBRIDGE_PROXY_URL")]:
         for mode in ["", "xray", "proxy", "tor", "direct"]:
@@ -29,9 +48,21 @@ for profile, extra in [("", []), ("feed-direct", ["direct"]), ("feed-tor", ["tor
             if name not in services:
                 continue
             adapter = services[name]
+            assert adapter["image"] == services[base]["image"]
             assert network in app["networks"] and network in adapter["networks"]
             assert adapter["environment"][key] == "http://app:8081"
             assert adapter["healthcheck"]["test"]
             if required:
                 assert app["depends_on"][name]["condition"] == "service_healthy"
     print(profile or "default", "OK")
+
+# An explicit per-feed route must not inherit disabled or custom global proxies.
+for override in ["", "http://fixture.invalid:3128"]:
+    services = config("*", RSSHUB_PROXY=override, RSSBRIDGE_PROXY=override,
+                      XRAY_ADDRESS="external.invalid:1080")
+    assert services["app"]["environment"]["XRAY_ADDRESS"] == "external.invalid:1080"
+    for base, key in [("rsshub", "PROXY_URI"), ("rss-bridge", "RSSBRIDGE_PROXY_URL")]:
+        assert services[base]["environment"][key] == override
+        for mode in ["xray", "proxy", "tor", "direct"]:
+            assert services[base + "-" + mode]["environment"][key] == "http://app:8081"
+print("global overrides OK")

@@ -8,10 +8,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/minio/minio-go/v7"
@@ -131,14 +135,40 @@ func TestSourceValidation(t *testing.T) {
 func exerciseSourcePipeline(t *testing.T, db *pgxpool.Pool) {
 	srv := mockSourceServer(t)
 	ctx := context.Background()
+	var stored sync.Map
+	var reads atomic.Int32
 	objects := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			reads.Add(1)
+			raw, ok := stored.Load(r.URL.Path)
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("ETag", `"test"`)
+			w.Header().Set("Last-Modified", time.Now().UTC().Format(http.TimeFormat))
+			w.Header().Set("Content-Type", "application/json")
+			w.Write(raw.([]byte))
+			return
+		}
 		if r.Method != "PUT" {
 			t.Errorf("unexpected object request: %s", r.Method)
 		}
-		data, _ := io.ReadAll(r.Body)
+		var body io.Reader = r.Body
+		// MinIO's SDK can wrap a PUT in the S3 streaming chunk format.
+		if r.Header.Get("X-Amz-Decoded-Content-Length") != "" {
+			body = httputil.NewChunkedReader(body)
+		}
+		data, err := io.ReadAll(body)
+		if err != nil || !json.Valid(data) {
+			t.Errorf("invalid mock object: %v", err)
+			w.WriteHeader(400)
+			return
+		}
 		if !strings.Contains(string(data), "Полный текст") {
 			t.Error("missing full text", string(data))
 		}
+		stored.Store(r.URL.Path, data)
 		w.Header().Set("ETag", "test")
 	}))
 	defer objects.Close()
@@ -245,6 +275,58 @@ func exerciseSourcePipeline(t *testing.T, db *pgxpool.Pool) {
 		t.Fatal("feed edit failed", feeds, err)
 	}
 	request("GET", path+"/icon", "", 404) // changing the route invalidates the previous icon
+
+	// Open the ingested object through the real reader endpoint, move its entire
+	// branch, and repeat the startup migration with a populated schema.
+	var articleID int64
+	if err := db.QueryRow(ctx, "SELECT id FROM articles WHERE feed_id=$1", feeds[0].ID).Scan(&articleID); err != nil {
+		t.Fatal(err)
+	}
+	open := func() {
+		t.Helper()
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", fmt.Sprintf("/api/articles/%d", articleID), nil))
+		var detail struct {
+			Article Article
+			Item    Item
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &detail) != nil || detail.Article.ID != articleID ||
+			detail.Article.FeedID == nil || *detail.Article.FeedID != feeds[0].ID || !strings.Contains(detail.Item.Text(), "Полный текст") {
+			t.Fatal("article identity or text changed", w.Code, w.Body)
+		}
+	}
+	open()
+	tree, err := readFolderTree(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	move := fmt.Sprintf(`{"path":"Наука/Мир","parent":"","before":"Наука","revision":"%s"}`, tree.Revision)
+	var saved folderTreeState
+	if err := json.Unmarshal([]byte(folderRequest("PUT", move, 200)), &saved); err != nil {
+		t.Fatal(err)
+	}
+	folderRequest("PUT", move, 409)
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	after, err := readFolderTree(ctx, db)
+	if err != nil || after.Revision != saved.Revision || len(after.Paths) < 2 || after.Paths[0] != "Мир" || after.Paths[1] != "Наука" {
+		t.Fatal("lost folder order after migration", after, err)
+	}
+	var folder string
+	if err := db.QueryRow(ctx, "SELECT folder FROM feeds WHERE id=$1", feeds[0].ID).Scan(&folder); err != nil || folder != "Мир/Новости" {
+		t.Fatal(folder, err)
+	}
+	open()
+	if reads.Load() != 1 {
+		t.Fatal("unexpected object reads", reads.Load())
+	}
+	// A new process has a cold cache and must see the same stored body.
+	mux = routes(db, &Store{c: c, bucket: "articles"}, p)
+	open()
+	if reads.Load() != 2 {
+		t.Fatal("object missing after restart")
+	}
 }
 
 // Optional smoke test against an explicitly configured live instance.
