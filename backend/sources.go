@@ -569,6 +569,9 @@ func (s Source) enrich(ctx context.Context, it *Item) error {
 			}
 		}
 	}
+	if s.Body != "" && body.Length() == 0 {
+		return fmt.Errorf("на странице нет блока по селектору «%s». Проверьте селектор полного текста и правила удаления", s.Body)
+	}
 	var parts []string
 	body.Find("p,h2,h3,h4,li,blockquote,pre").Each(func(_ int, n *goquery.Selection) {
 		if n.Find("p,li").Length() == 0 && textOf(n) != "" {
@@ -577,7 +580,10 @@ func (s Source) enrich(ctx context.Context, it *Item) error {
 	})
 	text := cmp.Or(strings.Join(parts, "\n\n"), textOf(body))
 	if text == "" {
-		return errors.New("текст статьи не найден")
+		if s.Body != "" {
+			return fmt.Errorf("блок по селектору «%s» найден, но в нём нет текста", s.Body)
+		}
+		return errors.New("не удалось автоматически найти текст статьи на странице")
 	}
 	it.ContentText = text
 	it.ContentHTML = ""

@@ -133,7 +133,16 @@ func validFolder(w http.ResponseWriter, folder *string) bool {
 
 func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("GET /api/media", newMediaCache(env("MEDIA_CACHE_DIR", "media-cache")))
+	mediaRoute := func(ctx context.Context, feedID int) (*http.Client, error) {
+		var mode string
+		if feedID != 0 {
+			if err := db.QueryRow(ctx, "SELECT coalesce(source->>'proxy', '') FROM feeds WHERE id=$1", feedID).Scan(&mode); err != nil {
+				return nil, err
+			}
+		}
+		return sourceClient(mode)
+	}
+	mux.Handle("GET /api/media", newMediaCache(env("MEDIA_CACHE_DIR", "media-cache"), mediaRoute))
 	mux.HandleFunc("POST /api/impressions", impressions(db))
 	mux.HandleFunc("GET /api/progress", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, p.status(), nil)

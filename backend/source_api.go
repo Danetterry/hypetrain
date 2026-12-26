@@ -65,7 +65,7 @@ func previewSource(w http.ResponseWriter, r *http.Request, hub string) {
 		it := &result.Items[i]
 		if i == 0 && s.Full {
 			if err := s.enrich(ctx, it); err != nil {
-				result.Warning = strings.TrimSpace(result.Warning + " " + fmt.Sprintf("Не удалось получить полный текст первой статьи (%v). Сохранится доступный анонс.", err))
+				result.Warning = strings.TrimSpace(result.Warning + " " + fmt.Sprintf("Не удалось извлечь текст первой статьи со страницы (%v). Сохранится содержимое из фида.", err))
 			}
 		}
 		it.ContentText = truncate(it.Text(), 350)

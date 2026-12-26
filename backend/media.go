@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,7 +29,7 @@ const (
 
 type mediaCache struct {
 	dir      string
-	client   *http.Client
+	route    func(context.Context, int) (*http.Client, error)
 	loads    singleflight.Group
 	slots    chan struct{}
 	pruneMu  sync.Mutex
@@ -36,10 +37,8 @@ type mediaCache struct {
 	nextScan time.Time
 }
 
-func newMediaCache(dir string) *mediaCache {
-	client := *publicClient
-	client.Timeout = 3 * time.Minute
-	return &mediaCache{dir: dir, client: &client, slots: make(chan struct{}, 4)}
+func newMediaCache(dir string, route func(context.Context, int) (*http.Client, error)) *mediaCache {
+	return &mediaCache{dir: dir, route: route, slots: make(chan struct{}, 4)}
 }
 
 func (m *mediaCache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -49,6 +48,14 @@ func (m *mediaCache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Некорректный адрес медиа", 400)
 		return
 	}
+	var feedID int
+	if r.URL.Query().Has("feed_id") {
+		feedID, err = strconv.Atoi(r.URL.Query().Get("feed_id"))
+		if err != nil || feedID <= 0 {
+			http.Error(w, "Некорректный фид", 400)
+			return
+		}
+	}
 	name := filepath.Join(m.dir, fmt.Sprintf("%x.media", sha256.Sum256([]byte(raw))))
 	_, err, _ = m.loads.Do(name, func() (any, error) {
 		if info, err := os.Stat(name); err == nil && time.Since(info.ModTime()) < mediaLifetime {
@@ -57,7 +64,7 @@ func (m *mediaCache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// A player can abandon the initial request and immediately request a byte range.
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
-		return nil, m.fetch(ctx, raw, name)
+		return nil, m.fetch(ctx, raw, name, feedID)
 	})
 	if err != nil {
 		http.Error(w, "Не удалось загрузить медиа", 502)
@@ -85,7 +92,7 @@ func (m *mediaCache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", info.ModTime(), io.NewSectionReader(f, typeBytes, info.Size()-typeBytes))
 }
 
-func (m *mediaCache) fetch(ctx context.Context, raw, name string) error {
+func (m *mediaCache) fetch(ctx context.Context, raw, name string, feedID int) error {
 	select {
 	case m.slots <- struct{}{}:
 		defer func() { <-m.slots }()
@@ -96,7 +103,13 @@ func (m *mediaCache) fetch(ctx context.Context, raw, name string) error {
 	if err != nil {
 		return err
 	}
-	resp, err := m.client.Do(req)
+	base, err := m.route(ctx, feedID)
+	if err != nil {
+		return err
+	}
+	client := *base
+	client.Timeout = 0 // The download context already limits the entire transfer.
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}

@@ -828,7 +828,7 @@
                 <strong>{a.author || a.feed}</strong>
                 <span>{a.author && a.feed && a.feed !== a.author ? a.feed + ' · ' : ''}{date(a.published_at)}</span>
               </div>
-              <Reader url={a.url} item={sel.item} title={a.title} {dark} />
+              <Reader feedId={a.feed_id} url={a.url} item={sel.item} title={a.title} {dark} />
               <div class="post-rating">
                 <h2>Оцените пост</h2>
                 <div

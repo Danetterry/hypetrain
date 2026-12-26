@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -22,9 +23,13 @@ func TestMediaCache(t *testing.T) {
 	defer origin.Close()
 	dir := t.TempDir()
 	get := func(path, span string) *httptest.ResponseRecorder {
-		cache := newMediaCache(dir)
-		cache.client = origin.Client()
-		req := httptest.NewRequest("GET", "/api/media?url="+url.QueryEscape(origin.URL+path), nil)
+		cache := newMediaCache(dir, func(_ context.Context, id int) (*http.Client, error) {
+			if id != 42 {
+				t.Fatalf("feed id = %d", id)
+			}
+			return origin.Client(), nil
+		})
+		req := httptest.NewRequest("GET", "/api/media?feed_id=42&url="+url.QueryEscape(origin.URL+path), nil)
 		if span != "" {
 			req.Header.Set("Range", span)
 		}
@@ -45,5 +50,23 @@ func TestMediaCache(t *testing.T) {
 	}
 	if calls.Load() != 3 {
 		t.Fatal("cached error")
+	}
+}
+
+func TestMediaDefaultRoute(t *testing.T) {
+	t.Setenv("MEDIA_CACHE_DIR", t.TempDir())
+	handler := routes(nil, nil, nil)
+	// A changed global route must apply to old links without a feed ID.
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Write([]byte("image"))
+	}))
+	defer origin.Close()
+	previous := activeProxy.Swap(&proxyState{client: origin.Client()})
+	defer activeProxy.Store(previous)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest("GET", "/api/media?url="+url.QueryEscape(origin.URL+"/photo.jpg"), nil))
+	if w.Code != 200 || w.Body.String() != "image" {
+		t.Fatal(w)
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -271,7 +272,9 @@ func (p *Pipeline) storeFeed(ctx context.Context, feedID int, source *Source, it
 					continue
 				}
 				if e := source.enrich(enrichCtx, &it); e != nil {
-					partial = fmt.Errorf("сохранены анонсы вместо части полных текстов: %w", e)
+					if partial == nil {
+						partial = fmt.Errorf("для части статей сохранено содержимое из фида. Первая ошибка в статье «%s» — %w", truncate(it.Title, 90), e)
+					}
 				} else {
 					text = it.Text()
 				}
@@ -330,26 +333,64 @@ func (p *Pipeline) embedNew(ctx context.Context, cfg Config) (int, error) {
 			}
 			inputs[i] = truncate(it.Title+"\n\n"+it.Text(), cfg.EmbedMaxChars)
 		}
+		for len(inputs) > 0 {
+			vectors, err := embedPrefix(ctx, embedClient, cfg, inputs)
+			if err != nil {
+				return n, err
+			}
+			for i, vector := range vectors {
+				if _, err := p.db.Exec(ctx, `UPDATE articles SET embedding = $2::text::vector WHERE id = $1`, batch[i].ID, vecLiteral(vector)); err != nil {
+					return n, err
+				}
+				n++
+				p.stage("Построение векторов", n, total, "статей")
+			}
+			batch, inputs = batch[len(vectors):], inputs[len(vectors):]
+		}
+	}
+}
+
+var embedClient = &http.Client{Timeout: 10 * time.Minute}
+
+// Pack short posts together without truncating a long article to fit the batch.
+func embedPrefix(ctx context.Context, c *http.Client, cfg Config, inputs []string) ([][]float32, error) {
+	const maxBatchChars = 8000
+	chars := 0
+	for i, input := range inputs {
+		chars += utf8.RuneCountInString(input)
+		if i > 0 && chars > maxBatchChars {
+			inputs = inputs[:i]
+			break
+		}
+	}
+	for {
 		var res struct {
 			Embeddings [][]float32 `json:"embeddings"`
 		}
 		req := map[string]any{"model": cfg.EmbedModel, "input": inputs, "dimensions": embedDims}
-		if err := doJSON(ctx, client, "POST", cfg.OllamaURL+"/api/embed", req, &res); err != nil {
-			return n, err
+		err := doJSON(ctx, c, "POST", cfg.OllamaURL+"/api/embed", req, &res)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
-		if len(res.Embeddings) != len(batch) {
-			return n, fmt.Errorf("ollama returned %d embeddings for %d inputs", len(res.Embeddings), len(batch))
-		}
-		for i, b := range batch {
-			if len(res.Embeddings[i]) != embedDims {
-				return n, fmt.Errorf("Ollama: ожидалось %d измерений, получено %d", embedDims, len(res.Embeddings[i]))
+		if errors.Is(err, context.DeadlineExceeded) {
+			if len(inputs) == 1 {
+				return nil, fmt.Errorf("Ollama не обработала одну статью за %s (модель %s). Уменьшите лимит символов или выберите меньшую модель", c.Timeout, cfg.EmbedModel)
 			}
-			if _, err := p.db.Exec(ctx, `UPDATE articles SET embedding = $2::text::vector WHERE id = $1`, b.ID, vecLiteral(res.Embeddings[i])); err != nil {
-				return n, err
-			}
-			n++
-			p.stage("Построение векторов", n, total, "статей")
+			inputs = inputs[:len(inputs)/2]
+			continue
 		}
+		if err != nil {
+			return nil, err
+		}
+		if len(res.Embeddings) != len(inputs) {
+			return nil, fmt.Errorf("Ollama вернула %d векторов для %d текстов", len(res.Embeddings), len(inputs))
+		}
+		for _, vector := range res.Embeddings {
+			if len(vector) != embedDims {
+				return nil, fmt.Errorf("Ollama: ожидалось %d измерений, получено %d", embedDims, len(vector))
+			}
+		}
+		return res.Embeddings, nil
 	}
 }
 

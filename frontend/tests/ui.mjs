@@ -349,7 +349,7 @@ try {
   assert.equal(await doc.locator('pre code').textContent(), 'let a = 1;\n');
   assert.equal(await doc.locator('a').getAttribute('href'), 'https://example.org/post');
   assert.equal(await doc.locator('img').getAttribute('src'),
-    new URL('/api/media?url=' + encodeURIComponent('https://example.org/photo.jpg'), page.url()).href);
+    new URL('/api/media?url=' + encodeURIComponent('https://example.org/photo.jpg') + '&feed_id=3', page.url()).href);
   assert.equal(await doc.locator('script').count(), 0);
   await page.keyboard.press('4');
   await page.getByText('Сохранено ·', { exact: false }).waitFor();

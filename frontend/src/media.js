@@ -1,5 +1,5 @@
 // Template contents are inert, so parsing the article won't fetch the originals.
-export function cacheMedia(html, base) {
+export function cacheMedia(html, base, feedId) {
   const template = document.createElement('template');
   template.innerHTML = html;
   function cached(raw) {
@@ -7,7 +7,8 @@ export function cacheMedia(html, base) {
     if (!url || !['http:', 'https:'].includes(url.protocol)) return raw;
     const fragment = url.hash;
     url.hash = '';
-    return location.origin + '/api/media?url=' + encodeURIComponent(url.href) + fragment;
+    return location.origin + '/api/media?url=' + encodeURIComponent(url.href) +
+      (feedId ? `&feed_id=${feedId}` : '') + fragment;
   }
   for (const el of template.content.querySelectorAll('img, video, audio, source')) {
     for (const attr of ['src', 'poster']) {

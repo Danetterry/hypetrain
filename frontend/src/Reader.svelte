@@ -3,7 +3,7 @@
   import { cacheMedia } from './media.js';
   import fonts from './gauge.css?inline';
 
-  let { item, title, dark, url } = $props();
+  let { item, title, dark, url, feedId } = $props();
   const esc = (text = '') => text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
   function renderText(text, url) {
     const md = new MarkdownIt({ html: false, breaks: true, linkify: true });
@@ -19,7 +19,7 @@
   }
   $effect(() => syncTheme(frame, dark));
   const base = $derived(item?.url || url);
-  const content = $derived(cacheMedia(item?.content_html || renderText(item?.content_text || '', base), base));
+  const content = $derived(cacheMedia(item?.content_html || renderText(item?.content_text || '', base), base, feedId));
   const doc = $derived(`<!doctype html><html lang="ru"><head><base target="_blank"><style>
     ${fonts}
     html{background:#f2f3f4;color:#111;color-scheme:light}

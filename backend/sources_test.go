@@ -399,3 +399,18 @@ func TestFeedPageFetch(t *testing.T) {
 		t.Fatal("explicit selector should still request the page")
 	}
 }
+
+func TestArticleSelectorErrors(t *testing.T) {
+	server := mockSourceServer(t)
+	for _, tc := range []struct{ selector, remove, want string }{
+		{".article__text", "", "нет блока"},
+		{".body", "p", "нет текста"},
+	} {
+		s := Source{Full: true, Body: tc.selector, Remove: tc.remove}
+		it := Item{URL: server.URL + "/1", ContentText: "Статья из RSS", skipPageFetch: true}
+		err := s.enrich(t.Context(), &it)
+		if err == nil || !strings.Contains(err.Error(), tc.selector) || !strings.Contains(err.Error(), tc.want) || it.Text() != "Статья из RSS" {
+			t.Fatal(it, err)
+		}
+	}
+}
