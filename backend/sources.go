@@ -185,6 +185,13 @@ func (s Source) parameters() url.Values {
 			q.Set(k, v)
 		}
 	}
+	if sub := s.redditSubreddit(); sub != "" {
+		q.Set("r", sub)
+	}
+	if s.Bridge == "RedditBridge" && q.Get("d") == "Hot" {
+		// The bridge catalog uses the display label as the default.
+		q.Set("d", "hot")
+	}
 	q.Set("action", "display")
 	q.Set("bridge", s.Bridge)
 	q.Set("format", "Atom")
@@ -211,8 +218,9 @@ func (s Source) endpoint(hub string) (string, *http.Client, error) {
 // Keep the upstream error body out of the UI. Some APIs use 422 for both
 // invalid input and transient server-side timeouts.
 type sourceHTTPError struct {
-	status int
-	detail []byte
+	status     int
+	detail     []byte
+	retryAfter bool
 }
 
 func (e *sourceHTTPError) Error() string {
@@ -240,7 +248,7 @@ func downloadLimited(ctx context.Context, c *http.Client, address string, limit 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		failure := &sourceHTTPError{status: resp.StatusCode}
+		failure := &sourceHTTPError{status: resp.StatusCode, retryAfter: resp.Header.Get("Retry-After") != ""}
 		if resp.StatusCode == http.StatusUnprocessableEntity {
 			failure.detail, _ = io.ReadAll(io.LimitReader(resp.Body, 4096))
 		}
@@ -448,7 +456,7 @@ func (s Source) readPrimary(ctx context.Context, hub string) (sourceResult, erro
 	if err != nil {
 		return sourceResult{}, err
 	}
-	data, base, mime, err := downloadSource(ctx, c, address)
+	data, base, mime, err := s.fetchFeed(ctx, c, address)
 	if err != nil {
 		return sourceResult{}, err
 	}
@@ -501,7 +509,11 @@ func (s Source) read(ctx context.Context, hub string) (sourceResult, error) {
 	}
 	result, err := s.readPrimary(primaryCtx, hub)
 	if sub != "" && ctx.Err() == nil && (err != nil || len(result.Items) == 0) {
+		primaryErr := err
 		result, err = s.redditArchive(ctx, sub)
+		if primaryErr != nil && err != nil {
+			return sourceResult{}, fmt.Errorf("%v. %w", primaryErr, err)
+		}
 	}
 	if err != nil {
 		return sourceResult{}, err

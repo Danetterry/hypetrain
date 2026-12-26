@@ -241,6 +241,8 @@ func targetHost(ctx context.Context, host string, tor bool) (string, error) {
 	return ips[0].String(), nil
 }
 
+var errProxyUnavailable = errors.New("не удалось подключиться через выбранный прокси (попыток: 1)")
+
 func (p *feedProxies) RoundTrip(r *http.Request) (*http.Response, error) {
 	if !webURL(r.URL) || r.Method != "GET" {
 		return nil, errPrivateTarget
@@ -286,7 +288,7 @@ func (p *feedProxies) RoundTrip(r *http.Request) (*http.Response, error) {
 		if err != nil {
 			continue
 		}
-		if resp.StatusCode >= 502 && resp.StatusCode <= 504 && i+1 < len(pool) {
+		if resp.StatusCode >= 502 && resp.StatusCode <= 504 && resp.Header.Get("Retry-After") == "" && i+1 < len(pool) {
 			resp.Body.Close()
 			continue
 		}
@@ -312,6 +314,8 @@ func (p *feedProxies) RoundTrip(r *http.Request) (*http.Response, error) {
 	switch {
 	case tor:
 		return nil, errors.New("не удалось загрузить источник через Tor. Проверьте подключение Tor и доступность сайта через эту сеть")
+	case len(pool) == 1 && len(p.fixed) == 1:
+		return nil, errProxyUnavailable
 	case len(pool) == 0 && r.URL.Scheme != "https":
 		return nil, errors.New("для HTTP нужен свой прокси: публичный список доступен только для HTTPS")
 	case len(pool) == 0:

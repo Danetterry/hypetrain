@@ -115,6 +115,8 @@ func (s Source) archiveData(ctx context.Context, sub string, count int, period t
 		switch {
 		case err == nil:
 			return data, nil
+		case errors.As(err, &failure) && failure.retryAfter:
+			return nil, err
 		case archiveTimeout(err), errors.Is(err, context.DeadlineExceeded):
 			err = slow
 			address = bounded

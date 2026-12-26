@@ -11,12 +11,16 @@ import (
 	"time"
 )
 
-var adapterModes = []string{"", "direct", "tor", "proxy", "xray"}
+var adapterModes = []string{"", "xray", "proxy", "direct", "tor"}
 
 // Only the Compose adapters can use this listener. Never register it on
 // the application mux or publish its port. Adapter-specific env overrides
 // bypass this listener entirely.
 func adapterRoute(ctx context.Context, source string) (string, bool) {
+	return resolveAdapter(ctx, source, net.DefaultResolver.LookupIP)
+}
+
+func resolveAdapter(ctx context.Context, source string, lookup func(context.Context, string, string) ([]net.IP, error)) (string, bool) {
 	host, _, err := net.SplitHostPort(source)
 	if err != nil {
 		return "", false
@@ -25,12 +29,19 @@ func adapterRoute(ctx context.Context, source string) (string, bool) {
 	if ip == nil || !ip.IsPrivate() {
 		return "", false
 	}
+	// Resolve the always-on services first. Missing optional profiles can
+	// take multiple DNS timeouts and must not delay Xray requests.
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
 	for _, mode := range adapterModes {
 		for _, name := range []string{"rsshub", "rss-bridge"} {
 			if mode != "" {
 				name += "-" + mode
 			}
-			addrs, _ := net.DefaultResolver.LookupIP(ctx, "ip", name)
+			if ctx.Err() != nil {
+				return "", false
+			}
+			addrs, _ := lookup(ctx, "ip", name)
 			for _, addr := range addrs {
 				if addr.Equal(ip) {
 					return mode, true

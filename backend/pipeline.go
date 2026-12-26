@@ -12,7 +12,6 @@ import (
 	"log"
 
 	"net/http"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -231,12 +230,20 @@ func readFeed(ctx context.Context, rsshub, route string, source *Source) (source
 		Title string            `json:"title"`
 		Items []json.RawMessage `json:"items"`
 	}
-	sep := "?"
-	if strings.Contains(route, "?") {
-		sep = "&"
-	}
-	if err := doJSON(ctx, client, "GET", rsshub+route+sep+"format=json", nil, &feed); err != nil {
+	legacy := Source{Kind: "hub", URL: route}
+	if err := legacy.validate(); err != nil {
 		return sourceResult{}, nil, err
+	}
+	address, c, err := legacy.endpoint(rsshub)
+	if err != nil {
+		return sourceResult{}, nil, err
+	}
+	data, _, _, err := legacy.fetchFeed(ctx, c, address)
+	if err != nil {
+		return sourceResult{}, nil, err
+	}
+	if json.Unmarshal(data, &feed) != nil || feed.Items == nil {
+		return sourceResult{}, nil, errors.New("RSSHub не вернул JSON Feed")
 	}
 	items := make([]Item, len(feed.Items))
 	for i, raw := range feed.Items {
