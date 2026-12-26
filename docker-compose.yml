@@ -78,7 +78,7 @@ services:
       PROXY_URI: http://app:8081
   rsshub-xray:
     <<: *hub
-    profiles: [feed-routes, feed-xray]
+    restart: unless-stopped
     environment:
       <<: *hub-env
       PROXY_URI: http://app:8081
@@ -102,7 +102,6 @@ services:
       RSSBRIDGE_PROXY_BY_BRIDGE: "false"
   rss-bridge-xray:
     <<: *bridge
-    profiles: [feed-routes, feed-xray]
     environment:
       RSSBRIDGE_PROXY_URL: http://app:8081
       RSSBRIDGE_PROXY_BY_BRIDGE: "false"
@@ -152,6 +151,8 @@ services:
       postgres: { condition: service_healthy }
       minio: { condition: service_healthy }
       rsshub: { condition: service_started }
+      rsshub-xray: { condition: service_started }
+      rss-bridge-xray: { condition: service_started }
       ollama: { condition: service_started }
     restart: unless-stopped
 

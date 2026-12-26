@@ -305,7 +305,7 @@
                   {:else if proxy === 'proxy'}Серверы и список задаются в настройках «Прокси для лент».
                   {:else}Номер соответствует порядку серверов в настройках. Без переключения на другие прокси.{/if}
                 </p>
-                {#if adapter && proxy && !missing}
+                {#if adapter && proxy && proxy !== 'xray' && !missing}
                   <p class="text-sm text-mute">Для этого маршрута запустите профиль Docker Compose <code>feed-{proxy}</code>.</p>
                 {/if}
               </div>
