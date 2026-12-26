@@ -122,6 +122,9 @@ func (p *feedProxies) loadList(ctx context.Context) []*url.URL {
 			result = append(result, u)
 		}
 	}
+	if scan.Err() != nil {
+		return nil
+	}
 	return result
 }
 
@@ -133,6 +136,7 @@ func (p *feedProxies) refreshList(ctx context.Context) {
 	if time.Now().Before(p.refresh) || ctx.Err() != nil {
 		return
 	}
+	next := time.Now().Truncate(time.Minute).Add(time.Minute)
 	fresh := p.loadList(ctx)
 	if ctx.Err() != nil {
 		return
@@ -140,12 +144,10 @@ func (p *feedProxies) refreshList(ctx context.Context) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.listFailed = len(fresh) == 0
-	if p.listFailed {
-		p.refresh = time.Now().Add(time.Minute)
-		return
+	if !p.listFailed {
+		p.listed = fresh
 	}
-	p.listed = fresh
-	p.refresh = time.Now().Add(30 * time.Minute)
+	p.refresh = next
 }
 
 func (p *feedProxies) candidates(ctx context.Context, https bool) []*url.URL {

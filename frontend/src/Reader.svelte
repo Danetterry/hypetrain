@@ -1,17 +1,9 @@
 <script>
   import MarkdownIt from 'markdown-it';
-  import cyr from '@fontsource/pt-serif/files/pt-serif-cyrillic-400-normal.woff2?url';
-  import latin from '@fontsource/pt-serif/files/pt-serif-latin-400-normal.woff2?url';
-  import cyrBold from '@fontsource/pt-serif/files/pt-serif-cyrillic-700-normal.woff2?url';
-  import latinBold from '@fontsource/pt-serif/files/pt-serif-latin-700-normal.woff2?url';
+  import { cacheMedia } from './media.js';
+  import fonts from './gauge.css?inline';
 
-  let { item, title, dark } = $props();
-  const fonts = [latin, cyr, latinBold, cyrBold]
-    .map(
-      (url, i) =>
-        `@font-face{font-family:"PT Serif";src:url("${url}");font-weight:${i < 2 ? 400 : 700};unicode-range:${i % 2 ? 'U+0400-052F' : 'U+0000-03FF,U+2000-206F'}}`,
-    )
-    .join('');
+  let { item, title, dark, url } = $props();
   const esc = (text = '') => text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
   function renderText(text, url) {
     const md = new MarkdownIt({ html: false, breaks: true, linkify: true });
@@ -26,12 +18,14 @@
     node?.contentDocument?.documentElement?.classList.toggle('dark', isDark);
   }
   $effect(() => syncTheme(frame, dark));
+  const base = $derived(item?.url || url);
+  const content = $derived(cacheMedia(item?.content_html || renderText(item?.content_text || '', base), base));
   const doc = $derived(`<!doctype html><html lang="ru"><head><base target="_blank"><style>
     ${fonts}
     html{background:#f2f3f4;color:#111;color-scheme:light}
     html.dark{background:#151618;color:#eceeef;color-scheme:dark}
-    body{margin:0;font:18px/1.62 "PT Serif",Georgia,serif;overflow-wrap:anywhere}
-    body *{font-family:"PT Serif",Georgia,serif!important}
+    body{margin:0;font:18px/1.62 "Gauge",Georgia,serif;overflow-wrap:anywhere}
+    body *{font-family:"Gauge",Georgia,serif!important}
     main{display:flow-root;padding:2px}
     h1{margin:0 0 24px;font-size:clamp(26px,5vw,36px);line-height:1.16;letter-spacing:-.027em}
     p,blockquote{margin:0 0 1em}
@@ -43,7 +37,7 @@
     pre,table{display:block;overflow:auto}pre{font-size:14px;padding:12px;background:#8882}
     blockquote{border-left:2px solid #888;padding-left:16px}
     @media(max-width:450px){body{font-size:17px}}
-  </style></head><body><main><h1>${esc(title)}</h1>${item?.content_html || renderText(item?.content_text || '', item?.url)}</main></body></html>`);
+  </style></head><body><main><h1>${esc(title)}</h1>${content}</main></body></html>`);
   function fit(frame) {
     let observer;
     frame.onload = () => {

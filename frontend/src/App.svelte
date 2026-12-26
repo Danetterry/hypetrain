@@ -460,9 +460,13 @@
   }
   let addFeedForm = $state();
   function removeFolder(node) {
+    const inside = (path) => path === node.path || path?.startsWith(node.path + '/');
+    const populated = feeds.some((feed) => inside(feed.folder));
+    if (populated && !confirm(`Удалить папку «${node.path}» со всеми подпапками? Фиды перейдут в «Без папки», статьи сохранятся.`)) return;
     act(async () => {
-      await send('DELETE', '/folders', { path: node.path });
-      goSource(node.parent ? 'folder:' + node.parent.path : 'all');
+      await send('DELETE', '/folders', { path: node.path, confirmed: populated });
+      addFeedForm?.renameFolder((path) => inside(path) ? '' : path);
+      if (inside(activePath)) goSource(node.parent ? 'folder:' + node.parent.path : 'all');
       load();
     }, 'Папка');
   }
@@ -597,14 +601,7 @@
         </button>
       {/each}
       <FolderTree {tree} {activePath} selected={view === 'read' ? source : null} {loading}
-        failed={failures['Фиды']} {goSource} {showAddFeed} {delFeed} onChange={folderChanged} />
-      <button
-        class="navi press-whole text-mute"
-        aria-current={view === 'add' && !editing ? 'page' : undefined}
-        onclick={() => showAddFeed()}
-      >
-        <Icon name="add" size={20} />Добавить фид
-      </button>
+        failed={failures['Фиды']} {goSource} {showAddFeed} {delFeed} {removeFolder} onChange={folderChanged} />
     </div>
     <div class="nav-foot">
       {#each [['dash', 'Дашборд', 'dashboard'], ['settings', 'Настройки', 'settings']] as [id, label, icon]}
@@ -782,7 +779,6 @@
               {:else if activeFolder && !activeFolder.members.length && !activeFolder.children.length}
                 <p class="mb-3">Папка пока пуста.</p>
                 <button class="btn" onclick={() => showAddFeed()}>Добавить фид</button>
-                <button class="btn" onclick={() => removeFolder(activeFolder)}>Удалить папку</button>
               {:else if q}Ничего не найдено. <button class="underline" onclick={() => (q = '')}>Очистить поиск</button>
               {:else if articles.length}В этой подборке пока нет статей.
               {:else if !feeds.length}<button class="btn btn-primary" onclick={() => showAddFeed()}>
@@ -832,7 +828,7 @@
                 <strong>{a.author || a.feed}</strong>
                 <span>{a.author && a.feed && a.feed !== a.author ? a.feed + ' · ' : ''}{date(a.published_at)}</span>
               </div>
-              <Reader item={sel.item} title={a.title} {dark} />
+              <Reader url={a.url} item={sel.item} title={a.title} {dark} />
               <div class="post-rating">
                 <h2>Оцените пост</h2>
                 <div

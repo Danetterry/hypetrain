@@ -163,6 +163,7 @@ await page.route('**/api/**', async (r) => {
       },
     });
   }
+  if (key === 'media') return r.fulfill({ status: 204 });
   if (key === 'folders') {
     if (r.request().method() === 'GET') return r.fulfill({ json: [...folders] });
     const { path, name } = r.request().postDataJSON();
@@ -219,7 +220,7 @@ await page.route('**/api/**', async (r) => {
         article: articles[id],
         item: {
           url: 'https://example.org/article',
-          content_text: id === '3' ? '## Раздел\n\n**Важно** и [ссылка](/post)\n\n```js\nlet a = 1;\n```\n\n<script>alert(1)</script> [x](javascript:alert(1))' :
+          content_text: id === '3' ? '## Раздел\n\n![Фото](/photo.jpg)\n\n**Важно** и [ссылка](/post)\n\n```js\nlet a = 1;\n```\n\n<script>alert(1)</script> [x](javascript:alert(1))' :
             'Когда мы говорим о памяти, мы часто имеем в виду способность сохранять и восстанавливать информацию. Но как работает этот механизм в современных языковых моделях?\n\nПопробуем разобраться на примере простой задачи. У модели есть несколько способов использовать информацию из предыдущих сообщений.',
         },
       },
@@ -298,7 +299,7 @@ try {
     await page
       .locator('article *')
       .evaluateAll(
-        (nodes) => nodes.length > 0 && nodes.every((el) => getComputedStyle(el).fontFamily.includes('PT Serif')),
+        (nodes) => nodes.length > 0 && nodes.every((el) => getComputedStyle(el).fontFamily.includes('Gauge')),
       ),
   );
   const theme = page.getByRole('switch', { name: 'Тёмная тема' });
@@ -306,6 +307,7 @@ try {
   await btn('Настройки').click();
   await page.getByText('Автовыбор', { exact: true }).click();
   await page.getByText('Из списка: 128').waitFor();
+  assert.equal(await page.locator('.settings-head').evaluate(el => getComputedStyle(el).position), 'static');
   await shot('settings-wide');
   await page.getByLabel('Свои прокси', { exact: true }).fill('socks5://example.org:1080');
   await btn('Отменить').click();
@@ -332,7 +334,7 @@ try {
   assert(
     await page.frames()[1].evaluate(async () => {
       await document.fonts.ready;
-      return [...document.fonts].some((f) => f.family === 'PT Serif' && f.status === 'loaded');
+      return [...document.fonts].some((f) => f.family === 'Gauge' && f.status === 'loaded');
     }),
   );
   await page.reload();
@@ -346,6 +348,8 @@ try {
   assert.equal(await doc.locator('strong').innerText(), 'Важно');
   assert.equal(await doc.locator('pre code').textContent(), 'let a = 1;\n');
   assert.equal(await doc.locator('a').getAttribute('href'), 'https://example.org/post');
+  assert.equal(await doc.locator('img').getAttribute('src'),
+    new URL('/api/media?url=' + encodeURIComponent('https://example.org/photo.jpg'), page.url()).href);
   assert.equal(await doc.locator('script').count(), 0);
   await page.keyboard.press('4');
   await page.getByText('Сохранено ·', { exact: false }).waitFor();
@@ -683,13 +687,21 @@ try {
   await btn('Свернуть папку ' + dev).click();
   assert.equal(await folderButton(leaf).count(), 0);
   await btn('Добавить подпапку').click();
-  const pathInput = page.getByLabel('Путь к папке');
-  assert.equal(await pathInput.inputValue(), leaf + '/');
-  await pathInput.fill(leaf + '/Go');
+  const pathInput = page.getByLabel('Название папки', { exact: true });
+  assert.equal(await pathInput.inputValue(), '');
+  assert.ok(await pathInput.evaluate(el => document.activeElement === el));
+  await pathInput.fill('Go');
   await btn('Создать').click();
-  await btn('Удалить папку').click();
+  await folderButton(leaf + '/Go').hover();
+  await btn('Удалить папку ' + leaf + '/Go').click();
   await folderButton(leaf + '/Go').waitFor({ state: 'detached' });
   await folderButton(tech).hover();
+  const confirmation = page.waitForEvent('dialog');
+  const deletion = btn('Удалить папку ' + tech).click();
+  const prompt = await confirmation;
+  assert.match(prompt.message(), /Без папки/);
+  await prompt.dismiss();
+  await deletion;
   await btn('Переименовать папку ' + tech).click();
   const title = page.getByLabel('Название папки', { exact: true });
   assert.equal(await title.inputValue(), tech);

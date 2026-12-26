@@ -133,6 +133,7 @@ func validFolder(w http.ResponseWriter, folder *string) bool {
 
 func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 	mux := http.NewServeMux()
+	mux.Handle("GET /api/media", newMediaCache(env("MEDIA_CACHE_DIR", "media-cache")))
 	mux.HandleFunc("POST /api/impressions", impressions(db))
 	mux.HandleFunc("GET /api/progress", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, p.status(), nil)
@@ -249,8 +250,9 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 	})
 	changeFolder := func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Path string `json:"path"`
-			Name string `json:"name"`
+			Confirmed bool   `json:"confirmed"`
+			Path      string `json:"path"`
+			Name      string `json:"name"`
 		}
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&body) != nil || strings.TrimSpace(body.Path) == "" {
 			http.Error(w, "Укажите путь к папке", 400)
@@ -265,15 +267,17 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 			return
 		}
 		if r.Method == http.MethodDelete {
-			tag, err := db.Exec(ctx, `DELETE FROM feed_folders WHERE path=$1
-                AND NOT EXISTS (SELECT 1 FROM feed_folders WHERE starts_with(path,$1 || '/'))
-                AND NOT EXISTS (SELECT 1 FROM feeds WHERE folder=$1)`, body.Path)
-			if err != nil {
-				reply(w, nil, err)
+			err := deleteFolder(ctx, db, body.Path, body.Confirmed)
+			switch err {
+			case nil:
+			case pgx.ErrNoRows:
+				http.Error(w, "Папка больше не существует", 404)
 				return
-			}
-			if tag.RowsAffected() == 0 {
-				http.Error(w, "Удалить можно только пустую папку", 409)
+			case errFolderNotEmpty:
+				http.Error(w, err.Error(), 409)
+				return
+			default:
+				reply(w, nil, err)
 				return
 			}
 		} else if _, err := db.Exec(ctx, `SELECT ensure_feed_folders($1)`, body.Path); err != nil {

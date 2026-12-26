@@ -222,3 +222,26 @@ func TestTorRetryIsolated(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestScheduledProxyList(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintln(w, "1.1.1.1:8080")
+	}))
+	defer server.Close()
+	client, err := feedClient(server.Client(), "", server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := proxyState{client: publicClient, routes: map[string]*http.Client{"proxy": client}}
+	state.refreshLists(context.Background())
+	pool := client.Transport.(*feedProxies)
+	if len(pool.listed) != 1 || time.Until(pool.refresh) > time.Minute {
+		t.Fatal("scheduled refresh did not load list")
+	}
+	server.Close()
+	pool.refresh = time.Time{}
+	state.refreshLists(context.Background())
+	if !pool.listFailed || len(pool.listed) != 1 {
+		t.Fatal("expected previous list on failure")
+	}
+}

@@ -84,7 +84,7 @@
     {#if mode === 'proxy'}
       <div class="grid min-w-0 gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,300px),1fr))]">
         {@render entry('fixed', 'Свои прокси', 'HTTP CONNECT или SOCKS5, по одному на строку. При ошибке попробуем следующий.', 'http://proxy.example.org:8080\nsocks5://user:password@proxy.example.org:1080', 3)}
-        {@render entry('list', 'Публичный список', 'HTTPS-адрес текстового списка. Загружается напрямую, используется только для HTTPS.', 'https://example.org/proxies.txt', 3)}
+        {@render entry('list', 'Публичный список', 'HTTPS-адрес текстового списка. Обновляется напрямую каждую минуту, используется только для HTTPS.', 'https://example.org/proxies.txt', 3)}
       </div>
     {:else if mode === 'tor'}
       {#if status.managed_tor}

@@ -48,6 +48,10 @@ func main() {
 	cfg, err := loadConfig(ctx, db)
 	check(err)
 	check(p.schedule(cfg.Cron))
+	_, err = p.sched.AddFunc("* * * * *", func() {
+		currentProxy().refreshLists(ctx)
+	})
+	check(err)
 	p.sched.Start()
 	go p.Run(ctx)
 

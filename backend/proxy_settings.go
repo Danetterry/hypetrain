@@ -145,6 +145,20 @@ type proxyState struct {
 	torConfig string
 }
 
+// A feed can use the saved proxy list even when the default route is direct.
+func (s *proxyState) refreshLists(ctx context.Context) {
+	s.routesMu.Lock()
+	override := s.routes["proxy"]
+	s.routesMu.Unlock()
+	for _, client := range []*http.Client{s.client, override} {
+		if client != nil {
+			if pool, ok := client.Transport.(*feedProxies); ok && pool.list != "" {
+				pool.refreshList(ctx)
+			}
+		}
+	}
+}
+
 func (s *proxyState) status() map[string]any {
 	status := feedProxyStatus(s.client)
 	status["servers"], _ = s.fixedOptions()

@@ -76,3 +76,25 @@ func handleRenameFolder(w http.ResponseWriter, r *http.Request, db *pgxpool.Pool
 		reply(w, nil, err)
 	}
 }
+
+var errFolderNotEmpty = errors.New("В папке есть фиды. Обновите список и подтвердите удаление.")
+
+func deleteFolder(ctx context.Context, db *pgxpool.Pool, path string, confirmed bool) error {
+	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "LOCK TABLE feeds, feed_folders IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE feeds SET folder='' WHERE folder=$1 OR starts_with(folder,$1 || '/')`, path)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() > 0 && !confirmed {
+			return errFolderNotEmpty
+		}
+		tag, err = tx.Exec(ctx, `DELETE FROM feed_folders WHERE path=$1 OR starts_with(path,$1 || '/')`, path)
+		if err == nil && tag.RowsAffected() == 0 {
+			return pgx.ErrNoRows
+		}
+		return err
+	})
+}

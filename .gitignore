@@ -11,3 +11,4 @@ backend/hypetrain
 .vscode/
 
 /torrc
+/backend/media-cache/
