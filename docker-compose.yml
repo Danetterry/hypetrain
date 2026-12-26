@@ -1,7 +1,7 @@
 services:
   postgres:
     # pgvector: KNN and nearest-neighbour search run inside Postgres on an HNSW index
-    image: pgvector/pgvector:pg17
+    image: pgvector/pgvector:1.0.0-pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
     environment:
       POSTGRES_USER: hype
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
@@ -13,7 +13,7 @@ services:
       retries: 30
 
   minio:
-    image: cgr.dev/chainguard/minio:latest  # official minio images delisted from Docker Hub/quay.io
+    image: cgr.dev/chainguard/minio@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7  # official minio images delisted from Docker Hub/quay.io
     command: server /data --console-address :9001
     environment:
       MINIO_ROOT_USER: minio
@@ -46,7 +46,13 @@ services:
       - ./xray:/etc/xray:ro
 
   rsshub: &hub
-    image: diygod/rsshub:latest
+    image: diygod/rsshub:2b7d0f22a1f79c6f33794ac1cfe8bf84b5b9c2cf@sha256:7cf4407d13de5155167083dfb0688b67726f200c6e899fb914507db62ee6f84c
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:1200/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
     environment: &hub-env
       NODE_ENV: production
       PROXY_URI: ${RSSHUB_PROXY-http://app:8081}
@@ -56,7 +62,21 @@ services:
       ALLOW_USER_SUPPLY_UNSAFE_DOMAIN: "true"
 
   rss-bridge: &bridge
-    image: rssbridge/rss-bridge:latest
+    image: rssbridge/rss-bridge:sha-8ab9d8b@sha256:7c100c137370b3f958007a7d5ec0827bfd4fea23260b53efa593ec47763b0a54
+    healthcheck:
+      # The Debian image includes bash but removes curl at build time.
+      test:
+        - CMD
+        - bash
+        - -ec
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/80
+          printf 'GET / HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3
+          read -r proto status rest <&3
+          test "$$status" = 200
+      interval: 15s
+      timeout: 5s
+      retries: 8
     restart: unless-stopped
     networks: [bridges]
     environment:
@@ -78,13 +98,11 @@ services:
       PROXY_URI: http://app:8081
   rsshub-xray:
     <<: *hub
-    restart: unless-stopped
     environment:
       <<: *hub-env
       PROXY_URI: http://app:8081
   rsshub-proxy:
     <<: *hub
-    profiles: [feed-routes, feed-proxy]
     environment:
       <<: *hub-env
       PROXY_URI: http://app:8081
@@ -107,13 +125,12 @@ services:
       RSSBRIDGE_PROXY_BY_BRIDGE: "false"
   rss-bridge-proxy:
     <<: *bridge
-    profiles: [feed-routes, feed-proxy]
     environment:
       RSSBRIDGE_PROXY_URL: http://app:8081
       RSSBRIDGE_PROXY_BY_BRIDGE: "false"
 
   ollama:
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.40.26@sha256:668c3d617fb5909328accbb74eb435e2fde5573a6b8227636c6d90fa0abf52b5
     volumes: [ollama:/root/.ollama]
     # GPU: uncomment on a host with nvidia-container-toolkit
     # deploy: { resources: { reservations: { devices: [{ driver: nvidia, count: all, capabilities: [gpu] }] } } }
@@ -150,9 +167,12 @@ services:
       tor: { condition: service_started }
       postgres: { condition: service_healthy }
       minio: { condition: service_healthy }
-      rsshub: { condition: service_started }
-      rsshub-xray: { condition: service_started }
-      rss-bridge-xray: { condition: service_started }
+      rsshub: { condition: service_healthy }
+      rss-bridge: { condition: service_healthy }
+      rsshub-xray: { condition: service_healthy }
+      rss-bridge-xray: { condition: service_healthy }
+      rsshub-proxy: { condition: service_healthy }
+      rss-bridge-proxy: { condition: service_healthy }
       ollama: { condition: service_started }
     restart: unless-stopped
 
