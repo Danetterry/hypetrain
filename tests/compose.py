@@ -52,6 +52,8 @@ for profile, extra in [("", []), ("feed-proxy", []), ("feed-direct", ["direct"])
             assert network in app["networks"] and network in adapter["networks"]
             assert adapter["environment"][key] == "http://app:8081"
             assert adapter["healthcheck"]["test"]
+            if name.startswith("rsshub"):
+                assert adapter["environment"]["ALLOW_USER_SUPPLY_UNSAFE_DOMAIN"] == "false"
             if required:
                 assert app["depends_on"][name]["condition"] == "service_healthy"
     print(profile or "default", "OK")
@@ -78,3 +80,13 @@ for overrides in [{}, {"REDDIT_APP_ID": "fixture-id", "REDDIT_APP_SECRET": "fixt
             else:
                 assert target not in service_env and "REDDIT_" + key not in service_env
 print("optional Reddit OAuth OK")
+
+# API credentials are only sent to their corresponding app/container.
+overrides = {"REDDIT_API_APPROVED":"1", "REDDIT_API_CLIENT_ID":"fixture-id", "REDDIT_API_CLIENT_SECRET":"fixture-secret", "REDDIT_API_USER_AGENT":"fixture/1.0",
+             "TWITTER_CONSUMER_KEY":"fixture-key", "TWITTER_CONSUMER_SECRET":"fixture-secret"}
+for name, service in config("*", **overrides).items():
+    service_env = service.get("environment", {})
+    for key, val in overrides.items():
+        wanted = name == "app" if key.startswith("REDDIT_API_") else name.startswith("rsshub")
+        assert (service_env.get(key) == val) if wanted else key not in service_env, (name,key)
+print("official API config OK")

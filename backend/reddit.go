@@ -229,5 +229,8 @@ func (s Source) redditArchive(ctx context.Context, sub string) (sourceResult, er
 	if len(result.Items) == 0 {
 		return sourceResult{}, errors.New("RedditBridge недоступен. Среди последних записей Arctic Shift нет совпадений. Проверьте название сабреддита и фильтры.")
 	}
+	if published, err := time.Parse(time.RFC3339, result.Items[0].DatePublished); err == nil {
+		result.Warning += " Самая свежая полученная запись: " + published.UTC().Format("2006-01-02 15:04 UTC") + "."
+	}
 	return result, nil
 }

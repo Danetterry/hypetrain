@@ -22,6 +22,7 @@
       'Укажите путь к массиву и поля внутри записи через точку. Для массива в корне оставьте путь пустым. Поддерживаются индексы, например authors.0.name.',
     ],
     ['hub', 'RSSHub', 'Выберите источник и замените параметры примера на свои или введите маршрут вручную.'],
+    ['reddit', 'Reddit API', 'Независимый официальный API Reddit. Требует одобренного приложения и серверной настройки OAuth2. Выберите прямое подключение.'],
     ['bridge', 'RSS-Bridge', 'Выберите адаптер для сайта и заполните его параметры. Не указывайте пароли и токены.'],
   ];
   const selectors = [
@@ -97,7 +98,9 @@
   const servers = $derived(adapter ? [] : proxyStatus?.servers ?? []);
   const missing = $derived(proxy.startsWith('fixed:') && !servers.some((server) => server.id === proxy));
   const url = $derived(
-    mode === 'bridge'
+    mode === 'reddit'
+      ? address.trim()
+      : mode === 'bridge'
       ? ''
       : mode === 'hub'
         ? route.trim()
@@ -125,6 +128,10 @@
   let request = 0;
   function select(value) {
     mode = value;
+    if (value === 'reddit') {
+      full = false;
+      if (bridge === 'RedditBridge' && params.r) address = params.r;
+    }
     checked = '';
     problem = '';
     result = null;
@@ -265,6 +272,9 @@
               <p class="text-sm text-mute">{modes.find((m) => m[0] === mode)[2]}</p>
               {#if mode === 'bridge'}
                 <BridgeFields bind:bridge bind:params />
+              {:else if mode === 'reddit'}
+                <label>Сабреддит<input class="field" required placeholder="r/LocalLLaMA" maxlength="24" bind:value={address} /></label>
+                <p class="text-sm text-mute">OAuth на сервере; секреты в форме вводить не нужно. RSS-Bridge и Arctic Shift не используются.</p>
               {:else if mode === 'hub'}
                 <HubFields bind:route />
                 <label>
@@ -341,7 +351,7 @@
               <label>
                 Название фида<input class="field" placeholder="Из источника" maxlength="200" bind:value={name} />
               </label>
-              <button class="btn btn-primary" disabled={mode === 'bridge' && !bridge}>
+              <button class="btn btn-primary" disabled={(mode === 'bridge' && !bridge) || (mode === 'reddit' && proxy !== 'direct')}>
                 <Icon name="search" />{checking
                   ? 'Проверяем…'
                   : fresh && result
@@ -372,7 +382,7 @@
                 важнее.
               </p>
               <label class="switch-line">
-                Загружать полный текст<input type="checkbox" class="toggle" bind:checked={full} />
+                Загружать полный текст<input type="checkbox" class="toggle" bind:checked={full} disabled={mode === 'reddit'} />
               </label>
               {#if full}
                 <label>

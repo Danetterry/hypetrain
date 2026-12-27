@@ -58,8 +58,11 @@ services:
       PROXY_URI: ${RSSHUB_PROXY-http://app:8081}
       PROXY_STRATEGY: all
       CACHE_TYPE: memory
-      # custom parsers (/rsshub/transform/*) fetch user-supplied URLs; rsshub is not exposed outside the compose network
-      ALLOW_USER_SUPPLY_UNSAFE_DOMAIN: "true"
+      # Optional first-party X Developer API access, supplied by the administrator.
+      TWITTER_CONSUMER_KEY: ${TWITTER_CONSUMER_KEY:-}
+      TWITTER_CONSUMER_SECRET: ${TWITTER_CONSUMER_SECRET:-}
+      # Keep RSSHub protection against unsafe user-supplied destinations enabled.
+      ALLOW_USER_SUPPLY_UNSAFE_DOMAIN: "false"
 
   rss-bridge: &bridge
     image: rssbridge/rss-bridge:sha-8ab9d8b@sha256:7c100c137370b3f958007a7d5ec0827bfd4fea23260b53efa593ec47763b0a54
@@ -159,6 +162,10 @@ services:
       MINIO_PASSWORD: ${MINIO_PASSWORD:?Set MINIO_PASSWORD}
       MINIO_BUCKET: articles
       # initial values only; afterwards edited in the web UI and stored in Postgres
+      REDDIT_API_APPROVED: ${REDDIT_API_APPROVED:-}
+      REDDIT_API_CLIENT_ID: ${REDDIT_API_CLIENT_ID:-}
+      REDDIT_API_CLIENT_SECRET: ${REDDIT_API_CLIENT_SECRET:-}
+      REDDIT_API_USER_AGENT: ${REDDIT_API_USER_AGENT:-}
       RSSBRIDGE_URL: http://rss-bridge
       RSSHUB_URL: http://rsshub:1200
       OLLAMA_URL: http://ollama:11434

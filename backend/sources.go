@@ -136,6 +136,21 @@ func (s *Source) validate() error {
 		if s.Kind == "html" && strings.TrimSpace(s.Row) == "" {
 			return errors.New("задайте CSS-селектор публикации")
 		}
+	case "reddit":
+		sub := strings.TrimPrefix(strings.Trim(s.URL, "/"), "r/")
+		if !subredditName.MatchString(sub) {
+			return errors.New("укажите имя сабреддита, например r/LocalLLaMA")
+		}
+		if s.Proxy != "direct" {
+			return errors.New("для Reddit API явно выберите «Напрямую»")
+		}
+		if s.Full {
+			return errors.New("Reddit API уже возвращает текст поста; отключите загрузку страницы")
+		}
+		s.URL = sub
+		if _, err := redditCredentials(); err != nil {
+			return err
+		}
 	case "hub":
 		if !strings.HasPrefix(s.URL, "/") || strings.HasPrefix(s.URL, "//") {
 			return errors.New("маршрут RSSHub начинается с /")
@@ -171,6 +186,8 @@ func (s *Source) validate() error {
 }
 func (s Source) route() string {
 	switch s.Kind {
+	case "reddit":
+		return "Reddit API/r/" + strings.ToLower(s.URL)
 	case "bridge":
 		return "RSS-Bridge/" + s.Bridge + "?" + s.parameters().Encode()
 	case "html", "json":
@@ -251,7 +268,7 @@ func downloadLimited(ctx context.Context, c *http.Client, address string, limit 
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		failure := &sourceHTTPError{status: resp.StatusCode, retryAfter: resp.Header.Get("Retry-After"), reset: resp.Header.Get("X-RateLimit-Reset")}
-		if resp.StatusCode == http.StatusUnprocessableEntity {
+		if resp.StatusCode == http.StatusUnprocessableEntity || resp.StatusCode == http.StatusServiceUnavailable {
 			failure.detail, _ = io.ReadAll(io.LimitReader(resp.Body, 4096))
 		}
 		return nil, nil, "", failure
@@ -479,6 +496,9 @@ func readBridge(data []byte, base *url.URL) (sourceResult, error) {
 }
 
 func (s Source) readPrimary(ctx context.Context, hub string) (sourceResult, error) {
+	if s.Kind == "reddit" {
+		return s.redditOfficial(ctx)
+	}
 	address, c, err := s.endpoint(hub)
 	if err != nil {
 		return sourceResult{}, err

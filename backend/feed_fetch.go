@@ -37,7 +37,12 @@ func (s Source) fetchFeed(ctx context.Context, c *http.Client, address string) (
 		c = &local
 	}
 	for attempt := 0; ; attempt++ {
-		attemptCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		timeout := 30 * time.Second
+		if deadline, ok := ctx.Deadline(); s.Kind == "hub" && attempt == 0 && ok && time.Until(deadline) < 25*time.Second {
+			// Leave room for one recovery attempt during a short preview.
+			timeout = min(timeout, time.Until(deadline)/2)
+		}
+		attemptCtx, cancel := context.WithTimeout(ctx, timeout)
 		data, base, mime, err := downloadSource(attemptCtx, c, address)
 		cancel()
 		payload := feedPayload{data: data, base: base, mime: mime}
@@ -50,7 +55,15 @@ func (s Source) fetchFeed(ctx context.Context, c *http.Client, address string) (
 		if ctx.Err() != nil {
 			return feedPayload{}, s.feedError(address, ctx.Err())
 		}
-		const pause = 750 * time.Millisecond
+		pause := 750 * time.Millisecond
+		// A route-level 503 can be a configuration failure, not a transport failure.
+		var failure *sourceHTTPError
+		if s.Kind == "hub" && errors.As(err, &failure) && failure.status == 503 {
+			if hubFailureKind(failure.detail) != "" {
+				return feedPayload{}, s.feedError(address, err)
+			}
+			pause = 2 * time.Second
+		}
 		deadline, limited := ctx.Deadline()
 		if attempt > 0 || !retryFeed(err) || (limited && time.Until(deadline) < pause+time.Second) {
 			return feedPayload{}, s.feedError(address, err)
@@ -122,7 +135,14 @@ func (s Source) feedError(address string, err error) error {
 		}
 		hint := ""
 		if s.Kind == "hub" && strings.HasPrefix(s.URL, "/twitter/") {
-			hint = ". Проверьте маршрут и доступ RSSHub к публичным публикациям X/Twitter"
+			switch hubFailureKind(failure.detail) {
+			case "credentials":
+				hint = ". RSSHub сообщает об отсутствующей или недействительной авторизации X. Настройте разрешённый Developer API; повтор не поможет"
+			case "limited":
+				hint = ". RSSHub сообщает об ограничении доступа или частоты запросов X. Проверьте права и лимиты API"
+			default:
+				hint = ". Проверьте состояние контейнера RSSHub и Xray и доступ X к официальному API. HTTP 503 может быть ошибкой самого X или адаптера"
+			}
 		}
 		return fmt.Errorf("%s: HTTP %d%s", label, failure.status, hint)
 	}
@@ -138,4 +158,16 @@ func (s Source) feedError(address string, err error) error {
 		return fmt.Errorf("%s: %w", label, request.Err)
 	}
 	return err
+}
+
+// Only classify known error text; never expose the body, URL, stack or token.
+func hubFailureKind(body []byte) string {
+	detail := strings.ToLower(string(body))
+	if strings.Contains(detail, "confignotfounderror") || strings.Contains(detail, "need twitter credentials") || strings.Contains(detail, "lack of relevant config") || strings.Contains(detail, "invalid credentials") || strings.Contains(detail, "401 unauthorized") {
+		return "credentials"
+	}
+	if strings.Contains(detail, "429 too many requests") || strings.Contains(detail, "rate limit") || strings.Contains(detail, "403 forbidden") {
+		return "limited"
+	}
+	return ""
 }
