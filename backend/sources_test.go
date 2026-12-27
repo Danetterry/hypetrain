@@ -327,6 +327,7 @@ func exerciseSourcePipeline(t *testing.T, db *pgxpool.Pool) {
 	if reads.Load() != 2 {
 		t.Fatal("object missing after restart")
 	}
+	t.Run("Reddit add and refresh", func(t *testing.T) { exerciseReddit(t, p, request) })
 }
 
 // Optional smoke test against an explicitly configured live instance.

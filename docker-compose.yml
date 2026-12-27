@@ -79,7 +79,9 @@ services:
       retries: 8
     restart: unless-stopped
     networks: [bridges]
-    environment:
+    environment: &bridge-env
+      RSSBRIDGE_REDDITBRIDGE_APP_ID: ${REDDIT_APP_ID:-}
+      RSSBRIDGE_REDDITBRIDGE_APP_SECRET: ${REDDIT_APP_SECRET:-}
       RSSBRIDGE_PROXY_URL: ${RSSBRIDGE_PROXY-http://app:8081}
       RSSBRIDGE_PROXY_BY_BRIDGE: "false"
 
@@ -110,24 +112,24 @@ services:
     <<: *bridge
     profiles: [feed-routes, feed-direct]
     environment:
+      <<: *bridge-env
       RSSBRIDGE_PROXY_URL: http://app:8081
-      RSSBRIDGE_PROXY_BY_BRIDGE: "false"
   rss-bridge-tor:
     <<: *bridge
     profiles: [feed-routes, feed-tor]
     environment:
+      <<: *bridge-env
       RSSBRIDGE_PROXY_URL: http://app:8081
-      RSSBRIDGE_PROXY_BY_BRIDGE: "false"
   rss-bridge-xray:
     <<: *bridge
     environment:
+      <<: *bridge-env
       RSSBRIDGE_PROXY_URL: http://app:8081
-      RSSBRIDGE_PROXY_BY_BRIDGE: "false"
   rss-bridge-proxy:
     <<: *bridge
     environment:
+      <<: *bridge-env
       RSSBRIDGE_PROXY_URL: http://app:8081
-      RSSBRIDGE_PROXY_BY_BRIDGE: "false"
 
   ollama:
     image: ollama/ollama:0.40.26@sha256:668c3d617fb5909328accbb74eb435e2fde5573a6b8227636c6d90fa0abf52b5

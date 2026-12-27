@@ -66,7 +66,7 @@ func (s Source) fetchFeed(ctx context.Context, c *http.Client, address string) (
 func retryFeed(err error) bool {
 	var status *sourceHTTPError
 	if errors.As(err, &status) {
-		return !status.retryAfter && status.status >= 502 && status.status <= 504
+		return status.retryAfter == "" && status.status >= 502 && status.status <= 504
 	}
 	var dns *net.DNSError
 	if errors.As(err, &dns) {
@@ -117,6 +117,9 @@ func (s Source) feedError(address string, err error) error {
 	}
 	var failure *sourceHTTPError
 	if errors.As(err, &failure) {
+		if s.Bridge == "RedditBridge" && failure.stopReddit() {
+			return fmt.Errorf("%s (RedditBridge): %w", label, failure)
+		}
 		hint := ""
 		if s.Kind == "hub" && strings.HasPrefix(s.URL, "/twitter/") {
 			hint = ". Проверьте маршрут и доступ RSSHub к публичным публикациям X/Twitter"

@@ -221,7 +221,8 @@ func (s Source) endpoint(hub string) (string, *http.Client, error) {
 type sourceHTTPError struct {
 	status     int
 	detail     []byte
-	retryAfter bool
+	retryAfter string
+	reset      string
 }
 
 func (e *sourceHTTPError) Error() string {
@@ -249,7 +250,7 @@ func downloadLimited(ctx context.Context, c *http.Client, address string, limit 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		failure := &sourceHTTPError{status: resp.StatusCode, retryAfter: resp.Header.Get("Retry-After") != ""}
+		failure := &sourceHTTPError{status: resp.StatusCode, retryAfter: resp.Header.Get("Retry-After"), reset: resp.Header.Get("X-RateLimit-Reset")}
 		if resp.StatusCode == http.StatusUnprocessableEntity {
 			failure.detail, _ = io.ReadAll(io.LimitReader(resp.Body, 4096))
 		}
@@ -463,7 +464,7 @@ func readBridge(data []byte, base *url.URL) (sourceResult, error) {
 	for _, it := range result.Items {
 		if m := bridgeFailure.FindStringSubmatch(strings.TrimSpace(it.Title)); m != nil {
 			switch m[1] {
-			case "502", "503", "504":
+			case "401", "403", "429", "502", "503", "504":
 				status, _ := strconv.Atoi(m[1])
 				return sourceResult{}, &sourceHTTPError{status: status}
 			case "302":
@@ -519,6 +520,12 @@ func (s Source) readPrimary(ctx context.Context, hub string) (sourceResult, erro
 }
 
 func (s Source) read(ctx context.Context, hub string) (sourceResult, error) {
+	reddit := s.Kind == "bridge" && s.Bridge == "RedditBridge"
+	if reddit {
+		if until := time.Unix(0, bridgeResume.Load()); time.Now().Before(until) {
+			return sourceResult{}, fmt.Errorf("запросы к RedditBridge приостановлены до %s", until.UTC().Format(time.RFC3339))
+		}
+	}
 	sub := s.redditSubreddit()
 	primaryCtx := ctx
 	if sub != "" {
@@ -528,6 +535,11 @@ func (s Source) read(ctx context.Context, hub string) (sourceResult, error) {
 		defer cancel()
 	}
 	result, err := s.readPrimary(primaryCtx, hub)
+	var failure *sourceHTTPError
+	if reddit && errors.As(err, &failure) && failure.stopReddit() {
+		failure.pauseReddit(&bridgeResume, time.Now())
+		return sourceResult{}, err
+	}
 	if sub != "" && ctx.Err() == nil && (err != nil || len(result.Items) == 0) {
 		primaryErr := err
 		result, err = s.redditArchive(ctx, sub)

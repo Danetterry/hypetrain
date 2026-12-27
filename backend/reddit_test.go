@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -64,7 +65,7 @@ func TestArchiveTimeoutRetry(t *testing.T) {
 				t.Fatal(r.URL)
 			}
 		case 2, 3:
-			if r.URL.RawQuery != "subreddit=localllama&after=7d&limit=30&sort=desc" {
+			if r.URL.RawQuery != "subreddit=localllama&after=7d&limit="+map[int]string{2: "15", 3: "5"}[calls]+"&sort=desc" {
 				t.Fatal(r.URL)
 			}
 			if calls == 2 {
@@ -103,7 +104,7 @@ func TestArchiveRedirectRecovery(t *testing.T) {
 			resp.StatusCode = 301
 			resp.Header.Set("Location", r.URL.String())
 		case 2:
-			if r.URL.RawQuery != "subreddit=LocalLLaMA&limit=100" {
+			if r.URL.RawQuery != "subreddit=LocalLLaMA&after=7d&limit=15&sort=desc" {
 				t.Fatal(r.URL)
 			}
 			resp.StatusCode = 500
@@ -123,5 +124,170 @@ func TestArchiveRedirectRecovery(t *testing.T) {
 	res, err := (Source{Proxy: "direct"}).redditArchive(ctx, "LocalLLaMA")
 	if err != nil || len(res.Items) != 1 || calls != 3 {
 		t.Fatalf("%d calls: %v %+v", calls, err, res)
+	}
+}
+
+const redditFixture = `{"kind":"bridge","bridge":"RedditBridge","params":{"r":"r/LocalLLaMA","d":"Hot","t":"week"},"proxy":"direct","limit":30}`
+
+func mockReddit(t *testing.T, status int, body string, archive archiveTransport) {
+	t.Helper()
+	mockAdapter(t, func(r *http.Request) (*http.Response, error) {
+		q := r.URL.Query()
+		if r.URL.Host != "rss-bridge-direct" || q.Get("r") != "LocalLLaMA" || q.Get("d") != "hot" || q.Get("format") != "Atom" {
+			t.Errorf("wrong bridge: %s", r.URL)
+		}
+		return fixtureResponse(r, status, body), nil
+	})
+	old := publicClient
+	t.Cleanup(func() { publicClient = old })
+	publicClient = &http.Client{Transport: archive}
+}
+
+func redditPreview() *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	previewSource(w, httptest.NewRequest("POST", "/api/feeds/preview", strings.NewReader(redditFixture)), "")
+	return w
+}
+
+func TestRedditDenied(t *testing.T) {
+	for _, code := range []int{401, 403, 429} {
+		for _, embedded := range []bool{false, true} {
+			t.Run(fmt.Sprint(code, embedded), func(t *testing.T) {
+				defer bridgeResume.Store(0)
+				status, body := code, ""
+				if embedded {
+					status = 200
+					body = fmt.Sprintf(`<feed xmlns="http://www.w3.org/2005/Atom"><title>Reddit</title><entry><title>Bridge returned error %d! (20800)</title><id>error</id></entry></feed>`, code)
+				}
+				mockReddit(t, status, body, func(r *http.Request) (*http.Response, error) { t.Fatal("unexpected archive request"); return nil, nil })
+				w := redditPreview()
+				if w.Code != 422 || !strings.Contains(w.Body.String(), fmt.Sprint(code)) {
+					t.Fatal(w.Code, w.Body)
+				}
+			})
+		}
+	}
+}
+
+func TestRedditSmallerRetry(t *testing.T) {
+	calls := 0
+	mockReddit(t, 500, "", func(r *http.Request) (*http.Response, error) {
+		calls++
+		q := r.URL.Query()
+		if r.URL.Host != "arctic-shift.photon-reddit.com" || r.URL.Path != "/api/posts/search" || q.Get("subreddit") != "LocalLLaMA" || q.Get("sort") != "desc" {
+			t.Fatal(r.URL)
+		}
+		if calls == 1 {
+			return fixtureResponse(r, 500, ""), nil
+		}
+		if calls != 2 || q.Get("limit") != "15" || q.Get("after") != "7d" {
+			t.Fatal(r.URL)
+		}
+		return fixtureResponse(r, 200, fmt.Sprintf(`{"data":[{"id":"abc","title":"Recovered","subreddit":"LocalLLaMA","created_utc":%d}]}`, time.Now().Unix())), nil
+	})
+	w := redditPreview()
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Recovered") || !strings.Contains(w.Body.String(), "Arctic Shift") {
+		t.Fatal(w.Code, w.Body)
+	}
+}
+
+func TestArchiveStops(t *testing.T) {
+	for _, code := range []int{200, 401, 403, 429, 500} {
+		t.Run(fmt.Sprint(code), func(t *testing.T) {
+			defer archiveResume.Store(0)
+			calls := 0
+			mockReddit(t, 500, "", func(r *http.Request) (*http.Response, error) {
+				calls++
+				res := fixtureResponse(r, code, `{"data":[]}`)
+				if code == 500 {
+					res.Header.Set("Retry-After", "120")
+				}
+				if code == 429 {
+					res.Header.Set("X-RateLimit-Reset", "120")
+				}
+				return res, nil
+			})
+			if w := redditPreview(); w.Code != 422 {
+				t.Fatal(w.Code, w.Body)
+			}
+			if code == 429 || code == 500 {
+				if w := redditPreview(); w.Code != 422 || !strings.Contains(w.Body.String(), "приостановлены") {
+					t.Fatal(w.Code, w.Body)
+				}
+			}
+			if calls != 1 {
+				t.Fatal(calls)
+			}
+		})
+	}
+	if !archiveTimeout(&sourceHTTPError{status: 422, detail: []byte(`{"error":"Query timed out"}`)}) {
+		t.Fatal("unrecognized timeout")
+	}
+}
+
+func exerciseReddit(t *testing.T, p *Pipeline, request func(string, string, string, int) string) {
+	const outage = "RedditBridge недоступен, резервный источник Arctic Shift: источник ответил HTTP 500"
+	mockAdapter(t, func(r *http.Request) (*http.Response, error) { return fixtureResponse(r, 500, ""), nil })
+	old := publicClient
+	defer func() { publicClient = old }()
+	status, calls := 500, 0
+	publicClient = &http.Client{Transport: archiveTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "arctic-shift.photon-reddit.com" {
+			return fixtureResponse(r, 404, ""), nil
+		}
+		calls++
+		body := fmt.Sprintf(`{"data":[{"id":"post1","title":"Saved post","selftext":"Полный текст","subreddit":"LocalLLaMA","created_utc":%d}]}`, time.Now().Unix())
+		return fixtureResponse(r, status, body), nil
+	})}
+	if msg := request("POST", "/preview", redditFixture, 422); !strings.Contains(msg, outage) || calls != 3 {
+		t.Fatal(msg, calls)
+	}
+	status = 200
+	if msg := request("POST", "/preview", redditFixture, 200); !strings.Contains(msg, "Saved post") {
+		t.Fatal(msg)
+	}
+	request("POST", "", `{"source":`+redditFixture+`}`, 204)
+	ctx := t.Context()
+	if p.fetchAll(ctx, Config{}) != 1 {
+		t.Fatal("missing post")
+	}
+	check := func(failed bool) int64 {
+		t.Helper()
+		var id int64
+		var msg string
+		err := p.db.QueryRow(ctx, "SELECT a.id,f.last_error FROM feeds f JOIN articles a ON a.feed_id=f.id WHERE a.title='Saved post'").Scan(&id, &msg)
+		if err != nil || failed && !strings.Contains(msg, outage) || !failed && msg != "" {
+			t.Fatal(id, msg, err)
+		}
+		return id
+	}
+	id := check(false)
+	status, calls = 500, 0
+	if p.fetchAll(ctx, Config{}) != 0 || calls != 3 || check(true) != id {
+		t.Fatal("failed refresh", calls)
+	}
+	status = 200
+	if p.fetchAll(ctx, Config{}) != 0 || check(false) != id {
+		t.Fatal("recovery changed stored post")
+	}
+}
+
+func TestRedditBridgeRetryAfter(t *testing.T) {
+	defer bridgeResume.Store(0)
+	calls := 0
+	mockAdapter(t, func(r *http.Request) (*http.Response, error) {
+		calls++
+		resp := fixtureResponse(r, 503, "")
+		resp.Header.Set("Retry-After", time.Now().UTC().Add(time.Minute).Format(http.TimeFormat))
+		return resp, nil
+	})
+	old := publicClient
+	defer func() { publicClient = old }()
+	publicClient = &http.Client{Transport: archiveTransport(func(r *http.Request) (*http.Response, error) { t.Fatal("unexpected archive request"); return nil, nil })}
+	if w := redditPreview(); w.Code != 422 || !strings.Contains(w.Body.String(), "503") {
+		t.Fatal(w.Code, w.Body)
+	}
+	if w := redditPreview(); w.Code != 422 || !strings.Contains(w.Body.String(), "приостановлены") || calls != 1 {
+		t.Fatal(w.Code, w.Body, calls)
 	}
 }

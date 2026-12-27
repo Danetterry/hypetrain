@@ -110,6 +110,8 @@ const folders = new Set();
 const snapshot = () => ({ paths: [...folders], revision: JSON.stringify([...folders]) });
 let failMove = false;
 let createdFeed, lastPreview, lastProxy;
+let redditAttempts = 0;
+const redditError = 'RedditBridge недоступен, резервный источник Arctic Shift: источник ответил HTTP 500';
 let holdPhoto, holdArticle, detailRequests = 0;
 let feedProxy = { mode: 'auto', setting: 'proxy', fixed: 2, list: true, listed: 128, result: 'ok', managed_tor: true, managed_xray: true, adapters: true };
 await page.route('**/api/**', async (r) => {
@@ -135,7 +137,8 @@ await page.route('**/api/**', async (r) => {
   if (key === 'bridges')
     return r.fulfill({
       json: {
-        RedditBridge: { status: 'active', name: 'Reddit', uri: 'https://old.reddit.com' },
+        RedditBridge: { status: 'active', name: 'Reddit', uri: 'https://old.reddit.com',
+          parameters: { single: { r: { name: 'Subreddit', required: true } } } },
         YoutubeBridge: {
           status: 'active',
           name: 'YouTube',
@@ -154,11 +157,14 @@ await page.route('**/api/**', async (r) => {
   }
   if (key === 'feeds' && id === 'preview') {
     lastPreview = r.request().postDataJSON();
+    if (lastPreview.bridge === 'RedditBridge' && ++redditAttempts === 1)
+      return r.fulfill({ status: 422, body: redditError });
     if (lastPreview.url.includes('empty')) return r.fulfill({ status: 422, body: 'Нет публикаций' });
     return r.fulfill({
       json: {
         title: 'Журнал',
         count: 5,
+        warning: lastPreview.bridge === 'RedditBridge' ? 'Показаны последние записи из Arctic Shift' : '',
         choices: lastPreview.kind === 'auto' ? [{ title: 'Новости сайта', route: 'https://example.org/feed' }] : [],
         items: articles
           .slice(0, 5)
@@ -642,6 +648,13 @@ try {
   await filter.fill('old.reddit');
   await page.getByRole('option', { name: 'Reddit' }).click();
   assert.equal((await adapter.innerText()).trim(), 'Reddit');
+  await page.getByLabel('Subreddit').fill('r/LocalLLaMA');
+  await btn('Проверить источник').click();
+  await page.getByText(redditError).waitFor();
+  assert.equal(lastPreview.params.r, 'r/LocalLLaMA');
+  await btn('Проверить источник').click();
+  await page.getByText('Показаны последние записи из Arctic Shift').waitFor();
+  assert.equal(redditAttempts, 2);
   await adapter.click();
   await filter.press('ArrowDown');
   await filter.press('Enter');

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -51,21 +52,52 @@ func archiveTimeout(err error) bool {
 	var body struct {
 		Error string `json:"error"`
 	}
-	return json.Unmarshal(failure.detail, &body) == nil && strings.HasPrefix(strings.ToLower(strings.TrimSpace(body.Error)), "timeout")
+	if json.Unmarshal(failure.detail, &body) != nil {
+		return false
+	}
+	msg := strings.ToLower(strings.TrimSpace(body.Error))
+	return strings.HasPrefix(msg, "timeout") || strings.HasPrefix(msg, "query timed out")
 }
 
-// Try the cacheable latest-posts URL first. On an archive timeout, wait and
-// bound the database search by date. Keep all attempts on the same route.
+func (e *sourceHTTPError) stopReddit() bool {
+	return e.status == 401 || e.status == 403 || e.status == 429 || e.retryAfter != ""
+}
+
+// Rate limits are shared by feeds. Do not sleep through a preview
+// deadline or let the next scheduled feed immediately retry the same archive.
+var archiveResume, bridgeResume atomic.Int64
+
+func (e *sourceHTTPError) pauseReddit(resume *atomic.Int64, now time.Time) {
+	if e.status != 429 && e.retryAfter == "" {
+		return
+	}
+	value := cmp.Or(e.retryAfter, e.reset)
+	until, err := http.ParseTime(value)
+	if err != nil {
+		seconds, err := strconv.ParseUint(value, 10, 32)
+		if err != nil {
+			seconds = 60
+		}
+		until = now.Add(time.Duration(seconds) * time.Second)
+	}
+	for old := resume.Load(); old < until.UnixNano(); old = resume.Load() {
+		if resume.CompareAndSwap(old, until.UnixNano()) {
+			break
+		}
+	}
+}
+
+// Retry with progressively smaller chronological queries on the same route.
 func (s Source) archiveData(ctx context.Context, sub string, count int, period time.Duration) ([]byte, error) {
 	c, err := sourceClient(s.Proxy)
 	if err != nil {
 		return nil, err
 	}
 	base := "https://arctic-shift.photon-reddit.com/api/posts/search?subreddit=" + url.QueryEscape(sub)
-	params := "&limit=" + strconv.Itoa(count) + "&sort=desc"
+
 	after := "7d"
 	if period == time.Hour {
-		after = "1h"
+		after = "1hour"
 	} else if period == 24*time.Hour {
 		after = "1d"
 	}
@@ -88,11 +120,17 @@ func (s Source) archiveData(ctx context.Context, sub string, count int, period t
 		return nil
 	}
 
-	address := base + params
-	bounded := base + "&after=" + after + params
-	latest := base + "&limit=100"
 	slow := errors.New("архив не успел ответить. Повторите проверку через несколько минут")
-	for remaining := 3; ; remaining-- {
+	limits := []int{count, min(count/2, 25), 5}
+	for attemptIndex, limit := range limits {
+		if until := time.Unix(0, archiveResume.Load()); time.Now().Before(until) {
+			return nil, fmt.Errorf("запросы к архиву приостановлены до %s", until.UTC().Format(time.RFC3339))
+		}
+		address := base
+		if attemptIndex > 0 {
+			address += "&after=" + after
+		}
+		address += "&limit=" + strconv.Itoa(limit) + "&sort=desc"
 		// Allow a slow proxy to connect. Only retry while there is time
 		// left, and leave the preview handler time to send its response.
 		timeout := 10 * time.Second
@@ -112,41 +150,33 @@ func (s Source) archiveData(ctx context.Context, sub string, count int, period t
 			return nil, ctx.Err()
 		}
 		var failure *sourceHTTPError
+		pause := time.Duration(attemptIndex+1) * time.Second
 		switch {
 		case err == nil:
 			return data, nil
-		case errors.As(err, &failure) && failure.retryAfter:
+		case errors.As(err, &failure) && failure.stopReddit():
+			failure.pauseReddit(&archiveResume, time.Now())
 			return nil, err
 		case archiveTimeout(err), errors.Is(err, context.DeadlineExceeded):
 			err = slow
-			address = bounded
-		case errors.Is(err, loop), errors.As(err, &failure) && (failure.status == 500 || failure.status >= 502 && failure.status <= 504):
-			if errors.Is(err, loop) {
-				err = loop
-			}
-			if address == latest {
-				address = bounded
-			} else {
-				address = latest
-			}
+			pause = 2 * time.Second
+		case errors.Is(err, loop):
+			err = loop
+		case failure != nil && failure.status == 500, retryFeed(err):
+			// Transient server or transport failure.
 		default:
 			return nil, err
 		}
-		if remaining == 1 {
+		if deadline, ok := ctx.Deadline(); attemptIndex == len(limits)-1 || ok && time.Until(deadline) < pause+1500*time.Millisecond {
 			return nil, err
 		}
-		if err == slow {
-			const pause = 2 * time.Second
-			if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < pause+1500*time.Millisecond {
-				return nil, slow
-			}
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(pause):
-			}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(pause):
 		}
 	}
+	return nil, slow
 }
 
 // The archive only receives the public subreddit name, not the user's search,
@@ -156,6 +186,10 @@ func (s Source) redditArchive(ctx context.Context, sub string) (sourceResult, er
 	period := map[string]time.Duration{"hour": time.Hour, "day": 24 * time.Hour, "week": 7 * 24 * time.Hour, "month": 31 * 24 * time.Hour, "year": 366 * 24 * time.Hour}[s.Params["t"]]
 	data, err := s.archiveData(ctx, sub, count, period)
 	if err != nil {
+		var status *sourceHTTPError
+		if errors.As(err, &status) && status.status >= 500 && !status.stopReddit() {
+			return sourceResult{}, fmt.Errorf("RedditBridge недоступен, резервный источник Arctic Shift: %w. Повторите проверку позже или настройте Reddit OAuth в RSS-Bridge.", err)
+		}
 		return sourceResult{}, fmt.Errorf("RedditBridge недоступен, резервный источник Arctic Shift: %w", err)
 	}
 	var response struct {
@@ -169,7 +203,7 @@ func (s Source) redditArchive(ctx context.Context, sub string) (sourceResult, er
 	comments, _ := strconv.Atoi(s.Params["min_comments"])
 	flair := strings.TrimSpace(s.Params["f"])
 	cutoff := time.Now().Add(-period).Unix()
-	// The alternate latest-posts query uses the archive's default order.
+	// Apply the local limit to the newest entries first.
 	slices.SortStableFunc(response.Data, func(a, b archivedPost) int { return cmp.Compare(b.Created, a.Created) })
 	for _, post := range response.Data[:min(count, len(response.Data))] {
 		if !strings.EqualFold(post.Subreddit, sub) || !redditPostID.MatchString(post.ID) || post.Title == "" || post.Removed != "" || post.Text == "[removed]" || post.Text == "[deleted]" {

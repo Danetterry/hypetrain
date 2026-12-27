@@ -66,3 +66,15 @@ for override in ["", "http://fixture.invalid:3128"]:
         for mode in ["xray", "proxy", "tor", "direct"]:
             assert services[base + "-" + mode]["environment"][key] == "http://app:8081"
 print("global overrides OK")
+
+for overrides in [{}, {"REDDIT_APP_ID": "fixture-id", "REDDIT_APP_SECRET": "fixture-secret"}]:
+    for name, service in config("*", **overrides).items():
+        service_env = service.get("environment", {})
+        for key in ("APP_ID", "APP_SECRET"):
+            target = "RSSBRIDGE_REDDITBRIDGE_" + key
+            if name.startswith("rss-bridge"):
+                assert service_env[target] == overrides.get("REDDIT_" + key, "")
+                assert service_env["RSSBRIDGE_PROXY_BY_BRIDGE"] == "false"
+            else:
+                assert target not in service_env and "REDDIT_" + key not in service_env
+print("optional Reddit OAuth OK")
