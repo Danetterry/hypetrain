@@ -476,7 +476,7 @@ func matchesWords(words, text string) bool {
 func readBridge(data []byte, base *url.URL) (sourceResult, error) {
 	result, err := readSyndication(data, base)
 	if err != nil {
-		return sourceResult{}, errors.New("RSS-Bridge не вернул RSS, Atom или JSON Feed")
+		return sourceResult{}, problem("parse", "RSS-Bridge не вернул RSS, Atom или JSON Feed", err)
 	}
 	for _, it := range result.Items {
 		if m := bridgeFailure.FindStringSubmatch(strings.TrimSpace(it.Title)); m != nil {
@@ -485,9 +485,10 @@ func readBridge(data []byte, base *url.URL) (sourceResult, error) {
 				status, _ := strconv.Atoi(m[1])
 				return sourceResult{}, &sourceHTTPError{status: status}
 			case "302":
-				return sourceResult{}, errors.New("RSS-Bridge: сайт перенаправил запрос (HTTP 302). Адаптер не получил публикации. Проверьте источник через другое подключение или выберите другой способ получения.")
+				return sourceResult{}, &sourceProblem{category: "http", status: 302, message: "RSS-Bridge: сайт перенаправил запрос (HTTP 302). Адаптер не получил публикации. Проверьте параметры источника."}
 			}
-			return sourceResult{}, fmt.Errorf("RSS-Bridge не получил публикации: ошибка %s. Проверьте параметры адаптера и доступ к сайту.", m[1])
+			status, _ := strconv.Atoi(m[1])
+			return sourceResult{}, &sourceProblem{category: "http", status: status, message: "RSS-Bridge не получил публикации. Проверьте параметры адаптера и доступ к сайту."}
 		}
 	}
 
@@ -515,22 +516,22 @@ func (s Source) readPrimary(ctx context.Context, hub string) (sourceResult, erro
 	if s.Kind == "json" {
 		result, err = readJSONList(data, base, s)
 		if err != nil {
-			return result, err
+			return result, problem("parse", "Не удалось разобрать JSON API. Проверьте пути к полям.", err)
 		}
 	} else if s.Kind != "html" {
 		result, err = readSyndication(data, base)
 	}
 	if s.Kind == "auto" && err != nil && strings.Contains(mime, "json") {
-		return result, errors.New("это не JSON Feed. Выберите JSON API и укажите путь к списку публикаций")
+		return result, problem("parse", "Это не JSON Feed. Выберите JSON API и укажите путь к списку публикаций.", err)
 	}
 	if s.Kind == "html" || err != nil && s.Kind == "auto" {
 		doc, e := pageDoc(data, mime)
 		if e != nil {
-			return result, e
+			return result, problem("parse", "Не удалось разобрать HTML-страницу.", e)
 		}
 		result = readPage(doc, base, s)
 	} else if err != nil {
-		return result, errors.New("ответ не похож на RSS, Atom или JSON Feed. Проверьте адрес или выберите HTML")
+		return result, problem("parse", "Ответ не похож на RSS, Atom или JSON Feed. Проверьте адрес или выберите HTML.", err)
 	}
 	if s.Kind != "hub" && result.icons.Home == "" {
 		result.icons.Home = absolute(base, "/")
@@ -543,7 +544,7 @@ func (s Source) read(ctx context.Context, hub string) (sourceResult, error) {
 	reddit := s.Kind == "bridge" && s.Bridge == "RedditBridge"
 	if reddit {
 		if until := time.Unix(0, bridgeResume.Load()); time.Now().Before(until) {
-			return sourceResult{}, fmt.Errorf("запросы к RedditBridge приостановлены до %s", until.UTC().Format(time.RFC3339))
+			return sourceResult{}, problem("rate_limit", fmt.Sprintf("Запросы к RedditBridge приостановлены до %s", until.UTC().Format(time.RFC3339)), nil)
 		}
 	}
 	sub := s.redditSubreddit()
@@ -601,7 +602,7 @@ func (s Source) read(ctx context.Context, hub string) (sourceResult, error) {
 		}
 	}
 	if len(result.Items) == 0 && len(result.Choices) == 0 {
-		return result, errors.New("публикации не найдены. Проверьте фильтры, селекторы или выберите другой способ")
+		return result, problem("empty", "Публикации не найдены. Проверьте фильтры, селекторы или выберите другой способ.", nil)
 	}
 	return result, nil
 }

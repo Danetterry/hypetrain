@@ -111,6 +111,17 @@ const snapshot = () => ({ paths: [...folders], revision: JSON.stringify([...fold
 let failMove = false;
 let createdFeed, lastPreview, lastProxy;
 let redditAttempts = 0;
+let journalRequests = 0, failJournal = false, buildVersion = 'c360879ca348079f9bcd5b23450f402bfb8f2483';
+let journal = [
+  { id: 31, time: '2026-12-27T08:10:00Z', operation: 'preview', source: 'rsshub/twitter', transport: 'xray',
+    outcome: 'error', category: 'http', http_status: 503, message: 'Источник ответил HTTP 503',
+    action: 'Проверьте доступность адаптера RSSHub.', raw: 'DO-NOT-SHOW-934', url: 'https://secret.invalid' },
+  { id: 30, time: '2026-12-27T08:09:00Z', operation: 'refresh', source: 'rsshub', feed_id: 3,
+    transport: 'proxy', outcome: 'error', category: 'dns', message: 'Контейнер источника не найден (DNS)',
+    action: 'Проверьте, запущен ли контейнер.' },
+  { id: 29, time: '2026-12-27T08:08:00Z', operation: 'refresh', source: 'rss', transport: 'direct',
+    outcome: 'ok', message: 'Источник обработан' },
+];
 const redditError = 'RedditBridge недоступен, резервный источник Arctic Shift: источник ответил HTTP 500';
 let holdPhoto, holdArticle, detailRequests = 0;
 let feedProxy = { mode: 'auto', setting: 'proxy', fixed: 2, list: true, listed: 128, result: 'ok', managed_tor: true, managed_xray: true, adapters: true };
@@ -125,6 +136,11 @@ await page.route('**/api/**', async (r) => {
   if (key === 'run' && r.request().method() === 'POST') {
     for (const feed of feeds) delete feed.last_error;
     return r.fulfill({ status: 202 });
+  }
+  if (key === 'version') return r.fulfill({ json: { version: buildVersion } });
+  if (key === 'source-journal') {
+    journalRequests++;
+    return failJournal ? r.fulfill({ status: 500, body: 'DO-NOT-SHOW-934' }) : r.fulfill({ json: journal });
   }
   if (key === 'resolve') return r.fulfill({ json: [{ title: 'Новости', route: '/news/latest' }] });
   if (key === 'hub-routes')
@@ -339,6 +355,7 @@ try {
   const theme = page.getByRole('switch', { name: 'Тёмная тема' });
   assert.equal(await theme.count(), 0);
   await btn('Настройки').click();
+  await page.getByLabel('Версия Hypetrain').getByText('c360879', { exact: true }).waitFor();
   await page.getByText('Автовыбор', { exact: true }).click();
   await page.getByText('Из списка: 128').waitFor();
   assert.equal(await page.locator('.settings-head').evaluate(el => getComputedStyle(el).position), 'static');
@@ -506,6 +523,7 @@ try {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await btn('Меню').click();
   await btn('Настройки').click();
+  await page.getByLabel('Версия Hypetrain').getByText('c360879', { exact: true }).waitFor();
   await page.getByText('Автовыбор', { exact: true }).click();
   await page.getByText('Ответ получен').waitFor();
   await shot('settings');
@@ -661,6 +679,8 @@ try {
   await page.getByLabel('Subreddit').fill('r/LocalLLaMA');
   await btn('Проверить источник').click();
   await page.getByText(redditError).waitFor();
+  assert.equal(await page.getByRole('link', { name: 'Открыть журнал источников' }).getAttribute('href'), '#journal');
+  assert.equal(await page.getByRole('link', { name: 'Открыть журнал источников' }).getAttribute('target'), '_blank');
   assert.equal(lastPreview.params.r, 'r/LocalLLaMA');
   await btn('Проверить источник').click();
   await page.getByText('Показаны последние записи из Arctic Shift').waitFor();
@@ -876,6 +896,55 @@ try {
   assert.equal(feeds[3].id,oldFeedId);
   assert.equal(feeds[3].source.kind,'reddit');
   assert.deepEqual(articles.filter(a=>a.feed_id===oldFeedId).map(a=>[a.id,a.user_rating]),oldPosts);
+  await btn('Журнал источников').click();
+  const journalPanel = page.getByRole('region', { name: 'Журнал источников' });
+  const events = journalPanel.locator('.journal-event');
+  await events.first().waitFor();
+  assert.equal(await events.count(), 3);
+  assert.equal(journalRequests, 1);
+  await journalPanel.getByText('HTTP 503', { exact: true }).waitFor();
+  await journalPanel.getByText('Контейнер источника не найден (DNS)', { exact: true }).waitFor();
+  assert.equal(await journalPanel.getByText('Фид', { exact: true }).count(), 1);
+  assert.equal((await journalPanel.innerText()).includes('DO-NOT-SHOW-934'), false);
+  assert.equal((await journalPanel.innerText()).includes('secret.invalid'), false);
+  await journalPanel.getByLabel('Результат').selectOption('error');
+  assert.equal(await events.count(), 2);
+  await journalPanel.getByLabel('Источник').selectOption('rsshub/twitter');
+  assert.equal(await events.count(), 1);
+  await journalPanel.getByLabel('Транспорт').selectOption('proxy');
+  await journalPanel.getByText('Нет событий по выбранным фильтрам.').waitFor();
+  await journalPanel.getByRole('button', { name: 'Сбросить фильтры' }).click();
+  assert.equal(await events.count(), 3);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await events.first().getByRole('button', { name: 'Копировать запись' }).click();
+  await journalPanel.getByText('Запись скопирована.').waitFor();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  assert.equal(JSON.parse(copied).http_status, 503);
+  assert.equal(copied.includes('DO-NOT-SHOW-934'), false);
+  assert.equal(copied.includes('secret.invalid'), false);
+  await shot('journal-wide');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shot('journal-mobile');
+  assert.equal(journalRequests, 1);
+  failJournal = true;
+  await journalPanel.getByRole('button', { name: 'Обновить журнал' }).click();
+  await journalPanel.getByText(/Не удалось загрузить журнал/).waitFor();
+  assert.equal((await journalPanel.innerText()).includes('DO-NOT-SHOW-934'), false);
+  failJournal = false;
+  journal = [];
+  await journalPanel.getByRole('button', { name: 'Повторить' }).click();
+  await journalPanel.getByText('Журнал пока пуст. Проверьте или обновите источник.').waitFor();
+  assert.equal(journalRequests, 3);
+  await btn('Меню').click();
+  await btn('Дашборд').click();
+  await btn('Меню').click();
+  await btn('Журнал источников').click();
+  await journalPanel.getByText('Журнал пока пуст. Проверьте или обновите источник.').waitFor();
+  assert.equal(journalRequests, 4);
+  buildVersion = 'unknown';
+  await btn('Меню').click();
+  await btn('Настройки').click();
+  await page.getByLabel('Версия Hypetrain').getByText('не определена', { exact: true }).waitFor();
   assert.equal(errors.length, 0);
   console.log('UI smoke checks passed');
 } finally {

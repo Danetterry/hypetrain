@@ -148,7 +148,10 @@ services:
   # the embedding model is downloaded from the web UI (Settings → «Скачать модель»)
 
   app:
-    build: .
+    build:
+      context: .
+      args:
+        HYPETRAIN_GIT_SHA: ${HYPETRAIN_GIT_SHA:-unknown}
     networks: [default, bridges, tor-client, xray-client]
     volumes: [xray-config:/run/xray, tor-config:/run/hypetrain, media-cache:/media-cache]
     ports: ["8080:8080"]

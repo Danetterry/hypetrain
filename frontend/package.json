@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "test": "node tests/folders.mjs && npm run build && node tests/ui.mjs"
+    "test": "node tests/folders.mjs && node tests/source-journal.mjs && npm run build && node tests/ui.mjs"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^5.0.3",

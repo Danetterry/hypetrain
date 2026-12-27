@@ -247,10 +247,25 @@ func exerciseReddit(t *testing.T, p *Pipeline, request func(string, string, stri
 		t.Fatal(msg)
 	}
 	request("POST", "", `{"source":`+redditFixture+`}`, 204)
+	savedEntry := feedJournal.snapshot()[0]
+	if savedEntry.Operation != "add" || savedEntry.Outcome != "ok" || savedEntry.FeedID == 0 {
+		t.Fatal(savedEntry)
+	}
 	ctx := t.Context()
 	if p.fetchAll(ctx, Config{}) != 1 {
 		t.Fatal("missing post")
 	}
+	var foundRefresh bool
+	for _, entry := range feedJournal.snapshot() {
+		if entry.Operation == "refresh" && entry.FeedID == savedEntry.FeedID && entry.Outcome == "ok" {
+			foundRefresh = true
+			break
+		}
+	}
+	if !foundRefresh {
+		t.Fatal("missing refresh journal")
+	}
+
 	check := func(failed bool) int64 {
 		t.Helper()
 		var id int64

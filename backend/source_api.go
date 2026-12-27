@@ -11,6 +11,8 @@ import (
 
 // Keep route templates and examples, not the full RSSHub documentation.
 func hubCatalog(w http.ResponseWriter, r *http.Request, hub string) {
+	var resultErr error
+	defer func() { feedJournal.record("catalog", &Source{Kind: "hub"}, "", 0, resultErr, false) }()
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	var catalog map[string]struct {
@@ -21,22 +23,34 @@ func hubCatalog(w http.ResponseWriter, r *http.Request, hub string) {
 			Example string `json:"example"`
 		} `json:"routes"`
 	}
-	if err := doJSON(ctx, client, http.MethodGet, strings.TrimRight(hub, "/")+"/api/namespace", nil, &catalog); err != nil || len(catalog) == 0 {
-		http.Error(w, "Каталог RSSHub недоступен. Можно ввести маршрут вручную.", http.StatusBadGateway)
+	const maxCatalog = 16 << 20
+	data, _, _, err := downloadLimited(ctx, client, strings.TrimRight(hub, "/")+"/api/namespace", maxCatalog+1)
+	if err != nil || len(data) > maxCatalog || json.Unmarshal(data, &catalog) != nil || len(catalog) == 0 {
+		resultErr = err
+		if err == nil {
+			resultErr = problem("parse", "RSSHub не вернул каталог маршрутов.", nil)
+		}
+		http.Error(w, "Каталог RSSHub недоступен. "+safeSourceMessage(resultErr)+" Можно ввести маршрут вручную.", http.StatusBadGateway)
 		return
 	}
 	reply(w, catalog, nil)
 }
 
 func bridgeCatalog(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	var resultErr error
+	defer func() { feedJournal.record("catalog", &Source{Kind: "bridge"}, "", 0, resultErr, false) }()
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	data, _, _, err := downloadSource(ctx, client, bridgeBase()+"/?action=list")
 	var list struct {
 		Bridges map[string]json.RawMessage `json:"bridges"`
 	}
 	if err != nil || json.Unmarshal(data, &list) != nil || len(list.Bridges) == 0 {
-		http.Error(w, "RSS-Bridge недоступен. Проверьте запуск сервиса rss-bridge или выберите другой способ.", http.StatusBadGateway)
+		resultErr = err
+		if err == nil {
+			resultErr = problem("parse", "RSS-Bridge не вернул каталог адаптеров.", nil)
+		}
+		http.Error(w, "Каталог RSS-Bridge недоступен. "+safeSourceMessage(resultErr), http.StatusBadGateway)
 		return
 	}
 	reply(w, list.Bridges, nil)
@@ -44,19 +58,25 @@ func bridgeCatalog(w http.ResponseWriter, r *http.Request) {
 
 func previewSource(w http.ResponseWriter, r *http.Request, hub string) {
 	var s Source
+	var resultErr error
+	warning := false
+	defer func() { feedJournal.record("preview", &s, "", 0, resultErr, warning) }()
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 32768)).Decode(&s) != nil {
-		http.Error(w, "проверьте параметры источника", 400)
+		resultErr = invalidSource(nil)
+		http.Error(w, safeSourceMessage(resultErr), 400)
 		return
 	}
 	if err := s.validate(); err != nil {
-		http.Error(w, err.Error(), 400)
+		resultErr = invalidSource(err)
+		http.Error(w, safeSourceMessage(resultErr), 400)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 23*time.Second)
 	defer cancel()
 	result, err := s.read(ctx, hub)
 	if err != nil {
-		http.Error(w, err.Error(), 422)
+		resultErr = err
+		http.Error(w, safeSourceMessage(err), 422)
 		return
 	}
 	count := len(result.Items)
@@ -65,12 +85,13 @@ func previewSource(w http.ResponseWriter, r *http.Request, hub string) {
 		it := &result.Items[i]
 		if i == 0 && s.Full {
 			if err := s.enrich(ctx, it); err != nil {
-				result.Warning = strings.TrimSpace(result.Warning + " " + fmt.Sprintf("Не удалось извлечь текст первой статьи со страницы (%v). Сохранится содержимое из фида.", err))
+				result.Warning = strings.TrimSpace(result.Warning + " " + fmt.Sprintf("Не удалось извлечь текст первой статьи со страницы (%s). Сохранится содержимое из фида.", safeSourceMessage(err)))
 			}
 		}
 		it.ContentText = truncate(it.Text(), 350)
 		it.ContentHTML = ""
 	}
+	warning = result.Warning != ""
 	reply(w, struct {
 		sourceResult
 		Count int `json:"count"`

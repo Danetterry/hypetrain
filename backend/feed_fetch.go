@@ -119,10 +119,10 @@ func (s Source) feedError(address string, err error) error {
 					if mode == "direct" || mode == "tor" {
 						profile = " --profile feed-" + mode
 					}
-					return fmt.Errorf("Сервис %s недоступен. Проверьте сеть и запуск контейнера: docker compose%s up -d %s", name, profile, name)
+					return problem("", fmt.Sprintf("Сервис %s недоступен. Проверьте сеть и запуск контейнера: docker compose%s up -d %s", name, profile, name), err)
 				}
 			}
-			return fmt.Errorf("%s недоступен. Проверьте адрес, DNS и запуск сервиса", label)
+			return problem("", fmt.Sprintf("%s недоступен. Проверьте адрес, DNS и запуск сервиса", label), err)
 		}
 	}
 	if s.Proxy == "xray" || s.Proxy == "" && currentProxy().config.Mode == "xray" {
@@ -131,7 +131,7 @@ func (s Source) feedError(address string, err error) error {
 	var failure *sourceHTTPError
 	if errors.As(err, &failure) {
 		if s.Bridge == "RedditBridge" && failure.stopReddit() {
-			return fmt.Errorf("%s (RedditBridge): %w", label, failure)
+			return problem("", fmt.Sprintf("%s (RedditBridge): %v", label, failure), err)
 		}
 		hint := ""
 		if s.Kind == "hub" && strings.HasPrefix(s.URL, "/twitter/") {
@@ -139,23 +139,25 @@ func (s Source) feedError(address string, err error) error {
 			case "credentials":
 				hint = ". RSSHub сообщает об отсутствующей или недействительной авторизации X. Настройте разрешённый Developer API; повтор не поможет"
 			case "limited":
-				hint = ". RSSHub сообщает об ограничении доступа или частоты запросов X. Проверьте права и лимиты API"
+				hint = ". RSSHub сообщает об ограничении частоты запросов X. Проверьте лимиты API"
+			case "access":
+				hint = ". RSSHub сообщает об отказе в доступе X. Проверьте разрешение на использование API"
 			default:
-				hint = ". Проверьте состояние контейнера RSSHub и Xray и доступ X к официальному API. HTTP 503 может быть ошибкой самого X или адаптера"
+				hint = ". Проверьте состояние контейнера RSSHub, выбранное подключение и доступ X к официальному API. HTTP 503 может быть ошибкой самого X или адаптера"
 			}
 		}
-		return fmt.Errorf("%s: HTTP %d%s", label, failure.status, hint)
+		return problem("", fmt.Sprintf("%s: HTTP %d%s", label, failure.status, hint), err)
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("%s: истекло время ожидания: %w", label, err)
+		return problem("", fmt.Sprintf("%s: истекло время ожидания", label), err)
 	}
 	// url.Error includes the full request URL, possibly including private parameters.
 	var request *url.Error
 	if errors.As(err, &request) {
 		if adapter {
-			return fmt.Errorf("%s: сбой соединения. Проверьте адаптер и выбранное подключение", label)
+			return problem("", fmt.Sprintf("%s: сбой соединения. Проверьте адаптер и выбранное подключение", label), err)
 		}
-		return fmt.Errorf("%s: %w", label, request.Err)
+		return problem("", fmt.Sprintf("%s: %s", label, diagnoseSource(err).message), err)
 	}
 	return err
 }
@@ -166,8 +168,11 @@ func hubFailureKind(body []byte) string {
 	if strings.Contains(detail, "confignotfounderror") || strings.Contains(detail, "need twitter credentials") || strings.Contains(detail, "lack of relevant config") || strings.Contains(detail, "invalid credentials") || strings.Contains(detail, "401 unauthorized") {
 		return "credentials"
 	}
-	if strings.Contains(detail, "429 too many requests") || strings.Contains(detail, "rate limit") || strings.Contains(detail, "403 forbidden") {
+	if strings.Contains(detail, "429 too many requests") || strings.Contains(detail, "rate limit") {
 		return "limited"
+	}
+	if strings.Contains(detail, "403 forbidden") {
+		return "access"
 	}
 	return ""
 }

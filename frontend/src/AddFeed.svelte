@@ -427,7 +427,9 @@
               <section class="border-b border-line">
                 <h3 class="card-h"><Icon name="hub" />Найденные источники</h3>
                 {#if searching}<p class="px-5 py-3 text-mute" role="status">Ищем маршруты RSSHub…</p>{/if}
-                {#if radarError}<p class="px-5 py-3 text-mute wrap-anywhere">{radarError}</p>{/if}
+                {#if radarError}
+                  <p class="px-5 py-3 text-mute wrap-anywhere">{radarError} <a class="underline" href="#journal" target="_blank" rel="noopener noreferrer">Журнал источников</a></p>
+                {/if}
                 <div>
                   {#each [...(result?.choices ?? []), ...radar] as choice}
                     {@const hub = choice.route.startsWith('/')}
@@ -454,7 +456,13 @@
                 {#if checked}<button class="btn" onclick={() => form.requestSubmit()}>Проверить изменения</button>{/if}
               </div>
             {:else}
-              {#if problem}<p role="alert" class="p-5 text-error wrap-anywhere">{problem}</p>{/if}
+              {#if problem}
+                <div class="p-5 border-b border-line">
+                  <p role="alert" class="text-error font-bold wrap-anywhere">{problem}</p>
+                  <a class="btn mt-3" href="#journal" target="_blank" rel="noopener noreferrer">Открыть журнал источников <Icon name="open_in_new" size={16} /></a>
+                  <p class="mt-2 text-sm text-mute">Журнал откроется в новой вкладке, параметры фида останутся здесь.</p>
+                </div>
+              {/if}
               {#if result?.warning}<p class="p-5 text-mute wrap-anywhere">{result.warning}</p>{/if}
               {#if result?.count}
                 <div class="p-5 border-b border-line">

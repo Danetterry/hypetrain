@@ -100,3 +100,10 @@ print("official API config OK")
 # The derived local image must retain the exact upstream pin, not a floating tag.
 assert "FROM rssbridge/rss-bridge:sha-8ab9d8b@sha256:7c100c137370b3f958007a7d5ec0827bfd4fea23260b53efa593ec47763b0a54" in (root / "rss-bridge/Dockerfile").read_text()
 print("RSS-Bridge upstream pin and timeout config OK")
+
+for value in ("", "c360879ca348079f9bcd5b23450f402bfb8f2483"):
+    services = config(HYPETRAIN_GIT_SHA=value)
+    assert services["app"]["build"]["args"]["HYPETRAIN_GIT_SHA"] == (value or "unknown")
+assert ".git" in (root / ".dockerignore").read_text().splitlines()
+assert 'export HYPETRAIN_GIT_SHA="$REVISION"' in (root / ".forgejo/workflows/deploy.yml").read_text()
+print("Build revision propagation OK")

@@ -120,11 +120,11 @@ func (s Source) archiveData(ctx context.Context, sub string, count int, period t
 		return nil
 	}
 
-	slow := errors.New("архив не успел ответить. Повторите проверку через несколько минут")
+	slow := problem("timeout", "Архив не успел ответить. Повторите проверку через несколько минут", nil)
 	limits := []int{count, min(count/2, 25), 5}
 	for attemptIndex, limit := range limits {
 		if until := time.Unix(0, archiveResume.Load()); time.Now().Before(until) {
-			return nil, fmt.Errorf("запросы к архиву приостановлены до %s", until.UTC().Format(time.RFC3339))
+			return nil, problem("rate_limit", fmt.Sprintf("Запросы к архиву приостановлены до %s", until.UTC().Format(time.RFC3339)), nil)
 		}
 		address := base
 		if attemptIndex > 0 {
@@ -188,15 +188,19 @@ func (s Source) redditArchive(ctx context.Context, sub string) (sourceResult, er
 	if err != nil {
 		var status *sourceHTTPError
 		if errors.As(err, &status) && status.status >= 500 && !status.stopReddit() {
-			return sourceResult{}, fmt.Errorf("RedditBridge недоступен, резервный источник Arctic Shift: %w. Повторите проверку позже или настройте Reddit OAuth в RSS-Bridge.", err)
+			return sourceResult{}, problem("", "RedditBridge недоступен, резервный источник Arctic Shift: "+status.Error()+". Повторите проверку позже или настройте Reddit OAuth в RSS-Bridge.", err)
 		}
-		return sourceResult{}, fmt.Errorf("RedditBridge недоступен, резервный источник Arctic Shift: %w", err)
+		var response *sourceHTTPError
+		if errors.As(err, &response) {
+			return sourceResult{}, problem("", "RedditBridge недоступен, резервный источник Arctic Shift: "+response.Error(), err)
+		}
+		return sourceResult{}, problem("", "RedditBridge недоступен, резервный источник Arctic Shift: "+safeSourceMessage(err), err)
 	}
 	var response struct {
 		Data []archivedPost `json:"data"`
 	}
 	if json.Unmarshal(data, &response) != nil || response.Data == nil {
-		return sourceResult{}, errors.New("RedditBridge недоступен, Arctic Shift не вернул список публикаций")
+		return sourceResult{}, problem("parse", "RedditBridge недоступен, Arctic Shift не вернул список публикаций", nil)
 	}
 	result := sourceResult{Title: "Reddit r/" + sub, Warning: "RedditBridge не вернул публикации. Показаны последние записи из Arctic Shift по времени, без рейтинга Reddit. Данные могут запаздывать."}
 	score, _ := strconv.Atoi(s.Params["score"])
@@ -227,7 +231,7 @@ func (s Source) redditArchive(ctx context.Context, sub string) (sourceResult, er
 		result.Items = append(result.Items, it)
 	}
 	if len(result.Items) == 0 {
-		return sourceResult{}, errors.New("RedditBridge недоступен. Среди последних записей Arctic Shift нет совпадений. Проверьте название сабреддита и фильтры.")
+		return sourceResult{}, problem("empty", "RedditBridge недоступен. Среди последних записей Arctic Shift нет совпадений. Проверьте название сабреддита и фильтры.", nil)
 	}
 	if published, err := time.Parse(time.RFC3339, result.Items[0].DatePublished); err == nil {
 		result.Warning += " Самая свежая полученная запись: " + published.UTC().Format("2006-01-02 15:04 UTC") + "."

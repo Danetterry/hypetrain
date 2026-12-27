@@ -166,6 +166,9 @@ func (p *Pipeline) fetchAll(ctx context.Context, cfg Config) (total int) {
 	for i, f := range feeds {
 		p.stage("Получение фидов", i, len(feeds), "фидов")
 		result, raw, err := readFeed(ctx, cfg.RSSHubURL, f.Route, f.Source)
+		if err == nil && len(result.Items) == 0 {
+			err = problem("empty", "Источник не вернул публикаций.", nil)
+		}
 		refresh := f.RefreshIcon && err == nil
 		if err == nil {
 			var n int
@@ -174,8 +177,9 @@ func (p *Pipeline) fetchAll(ctx context.Context, cfg Config) (total int) {
 		}
 		msg := ""
 		if err != nil {
-			msg = err.Error()
+			msg = safeSourceMessage(err)
 		}
+		feedJournal.record("refresh", f.Source, f.Route, f.ID, err, result.Warning != "")
 		// Don't overwrite concurrent edits or discard a cached icon on a temporary failure.
 		title := result.Title
 		update := func(icon []byte) {
@@ -210,7 +214,7 @@ func (p *Pipeline) fetchAll(ctx context.Context, cfg Config) (total int) {
 func readFeed(ctx context.Context, rsshub, route string, source *Source) (sourceResult, []json.RawMessage, error) {
 	if source != nil {
 		if err := source.validate(); err != nil {
-			return sourceResult{}, nil, err
+			return sourceResult{}, nil, invalidSource(err)
 		}
 		fetchCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 		defer cancel()
@@ -219,7 +223,7 @@ func readFeed(ctx context.Context, rsshub, route string, source *Source) (source
 			return sourceResult{}, nil, err
 		}
 		if len(result.Items) == 0 {
-			err = errors.New("нет публикаций на странице")
+			err = problem("empty", "Нет публикаций на странице.", nil)
 		}
 		return result, nil, err
 	}
@@ -243,7 +247,7 @@ func readFeed(ctx context.Context, rsshub, route string, source *Source) (source
 		return sourceResult{}, nil, err
 	}
 	if json.Unmarshal(payload.data, &feed) != nil || feed.Items == nil {
-		return sourceResult{}, nil, errors.New("RSSHub не вернул JSON Feed")
+		return sourceResult{}, nil, problem("parse", "RSSHub не вернул JSON Feed", nil)
 	}
 	items := make([]Item, len(feed.Items))
 	for i, raw := range feed.Items {

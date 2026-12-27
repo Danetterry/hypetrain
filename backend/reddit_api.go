@@ -20,7 +20,7 @@ type redditAPIConfig struct{ id, secret, agent string }
 func redditCredentials() (redditAPIConfig, error) {
 	cfg := redditAPIConfig{os.Getenv("REDDIT_API_CLIENT_ID"), os.Getenv("REDDIT_API_CLIENT_SECRET"), os.Getenv("REDDIT_API_USER_AGENT")}
 	if os.Getenv("REDDIT_API_APPROVED") != "1" || cfg.id == "" || cfg.secret == "" || strings.TrimSpace(cfg.agent) == "" {
-		return redditAPIConfig{}, errors.New("Reddit API: настройте одобренное приложение OAuth2 на сервере (см. README)")
+		return redditAPIConfig{}, problem("auth", "Reddit API: настройте одобренное приложение OAuth2 на сервере (см. README)", nil)
 	}
 	return cfg, nil
 }
@@ -43,7 +43,7 @@ func (state *redditAPIState) fetch(ctx context.Context, cfg redditAPIConfig, c *
 		return sourceResult{}, ctx.Err()
 	}
 	if time.Now().Before(state.resume) {
-		return sourceResult{}, fmt.Errorf("Reddit API: запросы приостановлены до %s", state.resume.UTC().Format(time.RFC3339))
+		return sourceResult{}, problem("rate_limit", fmt.Sprintf("Reddit API: запросы приостановлены до %s", state.resume.UTC().Format(time.RFC3339)), nil)
 	}
 	local := *c
 	local.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -52,7 +52,7 @@ func (state *redditAPIState) fetch(ctx context.Context, cfg redditAPIConfig, c *
 		r.Header.Set("Accept", "application/json")
 		resp, err := local.Do(r)
 		if err != nil {
-			return nil, errors.New("Reddit API: сбой соединения")
+			return nil, problem("", "Reddit API: сбой соединения", err)
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
@@ -64,7 +64,7 @@ func (state *redditAPIState) fetch(ctx context.Context, cfg redditAPIConfig, c *
 					state.resume = until
 				}
 			}
-			return nil, fmt.Errorf("Reddit API: HTTP %d, проверьте доступ и лимиты", resp.StatusCode)
+			return nil, problem("", fmt.Sprintf("Reddit API: HTTP %d, проверьте доступ и лимиты", resp.StatusCode), &sourceHTTPError{status: resp.StatusCode, retryAfter: resp.Header.Get("Retry-After")})
 		}
 		state.limit(resp)
 		data, err := io.ReadAll(io.LimitReader(resp.Body, (6<<20)+1))
@@ -90,7 +90,7 @@ func (state *redditAPIState) fetch(ctx context.Context, cfg redditAPIConfig, c *
 			Expires int    `json:"expires_in"`
 		}
 		if json.Unmarshal(data, &token) != nil || token.Access == "" || !strings.EqualFold(token.Type, "bearer") || token.Expires <= 30 || strings.ContainsAny(token.Access, "\r\n") {
-			return sourceResult{}, errors.New("Reddit API: OAuth2 не выдал действительный токен")
+			return sourceResult{}, problem("auth", "Reddit API: OAuth2 не выдал действительный токен", nil)
 		}
 		state.token = token.Access
 		state.expires = time.Now().Add(time.Duration(min(token.Expires, 86400)) * time.Second)
@@ -125,7 +125,7 @@ func (state *redditAPIState) fetch(ctx context.Context, cfg redditAPIConfig, c *
 		} `json:"data"`
 	}
 	if json.Unmarshal(data, &listing) != nil || listing.Kind != "Listing" || listing.Data.Children == nil {
-		return sourceResult{}, errors.New("Reddit API: не получен список публикаций")
+		return sourceResult{}, problem("parse", "Reddit API: не получен список публикаций", nil)
 	}
 	result := sourceResult{Title: "Reddit r/" + sub}
 	for _, child := range listing.Data.Children {
@@ -141,7 +141,7 @@ func (state *redditAPIState) fetch(ctx context.Context, cfg redditAPIConfig, c *
 		result.Items = append(result.Items, Item{ID: link, URL: link, Title: stripHTML(post.Title), ContentText: strings.TrimSpace(post.Text), DatePublished: time.Unix(int64(post.Created), 0).UTC().Format(time.RFC3339), skipPageFetch: true})
 	}
 	if len(result.Items) == 0 {
-		return sourceResult{}, errors.New("Reddit API: нет доступных публикаций")
+		return sourceResult{}, problem("empty", "Reddit API: нет доступных публикаций", nil)
 	}
 	return result, nil
 }

@@ -30,6 +30,7 @@ jobs:
           if [[ -f /etc/hypetrain/deploy.env ]]; then
             export COMPOSE_ENV_FILES=/etc/hypetrain/deploy.env
           fi
+          export HYPETRAIN_GIT_SHA="$REVISION"
           docker compose config --quiet
           docker compose up -d --build --wait --wait-timeout 180
           curl --fail --silent --show-error --retry 30 --retry-all-errors \

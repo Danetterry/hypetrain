@@ -133,6 +133,8 @@ func validFolder(w http.ResponseWriter, folder *string) bool {
 
 func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/source-journal", sourceJournalHandler)
+	mux.HandleFunc("GET /api/version", versionHandler)
 	mediaRoute := func(ctx context.Context, feedID int) (*http.Client, error) {
 		var mode string
 		if feedID != 0 {
@@ -353,7 +355,9 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 	mux.HandleFunc("POST /api/feeds/preview", func(w http.ResponseWriter, r *http.Request) {
 		cfg, err := loadConfig(r.Context(), db)
 		if err != nil {
-			reply(w, nil, err)
+			failure := problem("internal", "Не удалось прочитать настройки источников.", err)
+			feedJournal.record("preview", nil, "", 0, failure, false)
+			http.Error(w, safeSourceMessage(failure), http.StatusInternalServerError)
 			return
 		}
 		previewSource(w, r, cfg.RSSHubURL)
@@ -365,6 +369,9 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 			Run    bool    `json:"run"`
 			Folder *string `json:"folder"`
 		}
+		var feedID int
+		resultErr := invalidSource(nil)
+		defer func() { feedJournal.record("add", body.Source, body.Route, feedID, resultErr, false) }()
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 32768)).Decode(&body) != nil {
 			http.Error(w, "проверьте параметры фида", 400)
 			return
@@ -375,7 +382,8 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 		title := ""
 		if body.Source != nil {
 			if err := body.Source.validate(); err != nil {
-				http.Error(w, err.Error(), 400)
+				resultErr = invalidSource(err)
+				http.Error(w, safeSourceMessage(resultErr), 400)
 				return
 			}
 			body.Route = body.Source.route()
@@ -394,10 +402,12 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 			if !ok {
 				return
 			}
+			feedID = int(id)
 			var tag pgconn.CommandTag
 			tag, err = db.Exec(r.Context(), `UPDATE feeds SET route=$1,title=$2,source=$3,last_error='',last_fetched=NULL,folder=coalesce($5,folder),
 				icon=CASE WHEN route=$1 THEN icon END,icon_checked_at=CASE WHEN route=$1 THEN icon_checked_at END WHERE id=$4`, body.Route, title, body.Source, id, body.Folder)
 			if err == nil && tag.RowsAffected() == 0 {
+				resultErr = problem("invalid", "Фид не найден", nil)
 				http.Error(w, "Фид не найден", http.StatusNotFound)
 				return
 			}
@@ -405,21 +415,25 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 			var id int
 			err = db.QueryRow(r.Context(), `INSERT INTO feeds (route,title,source,folder) VALUES ($1,$2,$3,coalesce($4,'')) RETURNING id`, body.Route, title, body.Source, body.Folder).Scan(&id)
 			if err == nil {
+				feedID = id
 				w.Header().Set("X-Feed-ID", strconv.Itoa(id))
 			}
 		}
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			resultErr = problem("invalid", "Этот фид уже добавлен", nil)
 			http.Error(w, "Этот фид уже добавлен", http.StatusConflict)
 			return
 		}
 		if err != nil {
-			reply(w, nil, err)
+			resultErr = problem("internal", "Не удалось сохранить источник.", err)
+			http.Error(w, safeSourceMessage(resultErr), http.StatusInternalServerError)
 			return
 		}
 		if body.Run {
 			p.Run(context.Background())
 		}
+		resultErr = nil
 		w.WriteHeader(http.StatusNoContent)
 	}
 	mux.HandleFunc("POST /api/feeds", saveFeed)
