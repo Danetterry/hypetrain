@@ -9,6 +9,8 @@
   import { folderTree } from './folders.js';
   import AddFeed from './AddFeed.svelte';
   import Dashboard from './Dashboard.svelte';
+  import SourceJournal from './SourceJournal.svelte';
+  import BuildVersion from './BuildVersion.svelte';
   import Reader from './Reader.svelte';
   import Icon from './Icon.svelte';
 
@@ -24,6 +26,7 @@
   const views = [
     ['read', 'Чтение'],
     ['dash', 'Дашборд'],
+    ['journal', 'Журнал источников'],
     ['add', 'Добавить фид'],
     ['settings', 'Настройки'],
   ];
@@ -626,7 +629,7 @@
         failed={failures['Фиды']} {goSource} {showAddFeed} {delFeed} {removeFolder} onChange={folderChanged} />
     </div>
     <div class="nav-foot">
-      {#each [['dash', 'Дашборд', 'dashboard'], ['settings', 'Настройки', 'settings']] as [id, label, icon]}
+      {#each [['dash', 'Дашборд', 'dashboard'], ['journal', 'Журнал источников', 'schedule'], ['settings', 'Настройки', 'settings']] as [id, label, icon]}
         <button
           class="navi press-whole"
           aria-current={view === id ? 'page' : undefined}
@@ -654,7 +657,7 @@
           title={stats?.next_run ? 'Следующий запуск ' + date(stats.next_run) : 'Обновление данных'}
           onclick={() => {
             dismissed = '';
-            if (!issueKey) view = 'dash';
+            view = issueKey ? 'journal' : 'dash';
             menu = false;
           }}
         >
@@ -941,6 +944,8 @@
           {goSource}
         />
       {/key}
+    {:else if view === 'journal'}
+      <SourceJournal {pageHead} />
     {:else if view === 'dash'}
       <Dashboard
         {stats}
@@ -1142,6 +1147,7 @@
             </section>
           </div>
         </div>
+        <BuildVersion />
       </form>
     {/if}
   </main>
