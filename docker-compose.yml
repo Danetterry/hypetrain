@@ -65,7 +65,9 @@ services:
       ALLOW_USER_SUPPLY_UNSAFE_DOMAIN: "false"
 
   rss-bridge: &bridge
-    image: rssbridge/rss-bridge:sha-8ab9d8b@sha256:7c100c137370b3f958007a7d5ec0827bfd4fea23260b53efa593ec47763b0a54
+    image: hypetrain-rss-bridge:8ab9d8b-connect12
+    build: ./rss-bridge
+    pull_policy: build
     healthcheck:
       # The Debian image includes bash but removes curl at build time.
       test:
@@ -74,7 +76,7 @@ services:
         - -ec
         - |
           exec 3<>/dev/tcp/127.0.0.1/80
-          printf 'GET / HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3
+          printf 'GET /?action=health HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3
           read -r proto status rest <&3
           test "$$status" = 200
       interval: 15s
@@ -83,6 +85,9 @@ services:
     restart: unless-stopped
     networks: [bridges]
     environment: &bridge-env
+      # Pinned RSS-Bridge defaults to 3s total. Give the same selected route
+      # time to complete the TLS/CONNECT handshake; never switch routes.
+      RSSBRIDGE_HTTP_TIMEOUT: "20"
       RSSBRIDGE_REDDITBRIDGE_APP_ID: ${REDDIT_APP_ID:-}
       RSSBRIDGE_REDDITBRIDGE_APP_SECRET: ${REDDIT_APP_SECRET:-}
       RSSBRIDGE_PROXY_URL: ${RSSBRIDGE_PROXY-http://app:8081}

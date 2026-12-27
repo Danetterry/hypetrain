@@ -26,7 +26,7 @@ for profile, extra in [("", []), ("feed-proxy", []), ("feed-direct", ["direct"])
                        ("*", ["direct", "tor"])]:
     services = config(profile)
     for name, service in services.items():
-        if "image" in service:
+        if "image" in service and not name.startswith("rss-bridge"):
             assert re.search(r"@sha256:[0-9a-f]{64}$", service["image"]), name
             assert ":latest" not in service["image"], name
     assert "-pg17@" in services["postgres"]["image"]
@@ -54,6 +54,12 @@ for profile, extra in [("", []), ("feed-proxy", []), ("feed-direct", ["direct"])
             assert adapter["healthcheck"]["test"]
             if name.startswith("rsshub"):
                 assert adapter["environment"]["ALLOW_USER_SUPPLY_UNSAFE_DOMAIN"] == "false"
+            if name.startswith("rss-bridge"):
+                assert adapter["image"] == "hypetrain-rss-bridge:8ab9d8b-connect12"
+                assert adapter["pull_policy"] == "build"
+                assert Path(adapter["build"]["context"]).name == "rss-bridge"
+                assert adapter["environment"]["RSSBRIDGE_HTTP_TIMEOUT"] == "20"
+                assert "GET /?action=health" in " ".join(adapter["healthcheck"]["test"])
             if required:
                 assert app["depends_on"][name]["condition"] == "service_healthy"
     print(profile or "default", "OK")
@@ -90,3 +96,7 @@ for name, service in config("*", **overrides).items():
         wanted = name == "app" if key.startswith("REDDIT_API_") else name.startswith("rsshub")
         assert (service_env.get(key) == val) if wanted else key not in service_env, (name,key)
 print("official API config OK")
+
+# The derived local image must retain the exact upstream pin, not a floating tag.
+assert "FROM rssbridge/rss-bridge:sha-8ab9d8b@sha256:7c100c137370b3f958007a7d5ec0827bfd4fea23260b53efa593ec47763b0a54" in (root / "rss-bridge/Dockerfile").read_text()
+print("RSS-Bridge upstream pin and timeout config OK")

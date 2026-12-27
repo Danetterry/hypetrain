@@ -549,9 +549,14 @@ func (s Source) read(ctx context.Context, hub string) (sourceResult, error) {
 	sub := s.redditSubreddit()
 	primaryCtx := ctx
 	if sub != "" {
-		// Leave time for the archive in the 23-second preview window.
+		// The 23-second preview reserves ~11s for the archive. Background
+		// refresh can use RSS-Bridge's full 20-second HTTP request budget.
+		budget := 20 * time.Second
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < 30*time.Second {
+			budget = 12 * time.Second
+		}
 		var cancel context.CancelFunc
-		primaryCtx, cancel = context.WithTimeout(ctx, 7*time.Second)
+		primaryCtx, cancel = context.WithTimeout(ctx, budget)
 		defer cancel()
 	}
 	result, err := s.readPrimary(primaryCtx, hub)
