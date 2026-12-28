@@ -127,6 +127,7 @@ func TestIntegration(t *testing.T) {
 		}
 	}
 	exec(`INSERT INTO settings VALUES(1,'{"knn_k":4,"control_percent":0}')`)
+	exec("INSERT INTO feeds(route) VALUES('/fixture')")
 	cfg, err := loadConfig(ctx, db)
 	if err != nil || cfg.KNNK != 4 || cfg.MMR != .8 {
 		t.Fatal(err, cfg)
@@ -137,7 +138,7 @@ func TestIntegration(t *testing.T) {
 		v[i] = 1
 		exec(`INSERT INTO articles(guid,title,embedding,feed_id,user_rating,text_len) VALUES($1,'test',$2::text::vector,CASE WHEN $3::int<2 THEN NULL ELSE 1 END,CASE WHEN $3<3 THEN 4 ELSE NULL END,120)`, fmt.Sprint(i), vecLiteral(v), i)
 	}
-	if n, err := p.score(ctx, cfg, true); err != nil || n != 20 {
+	if n, err := p.score(ctx, cfg, true); err != nil || n != 18 {
 		t.Fatal(n, err)
 	}
 	mux := routes(db, nil, p)
@@ -158,7 +159,7 @@ func TestIntegration(t *testing.T) {
 			t.Fatal("polling changed a recommendation")
 		}
 		first = data
-		if err = json.Unmarshal(data, &list); err != nil || len(list) != 18 || list[3].Decision == nil || list[3].Reason != "thompson" {
+		if err = json.Unmarshal(data, &list); err != nil || len(list) != 18 || list[3].Decision == nil || list[3].Reason != "cold" {
 			t.Fatal(string(data), err)
 		}
 	}
@@ -189,7 +190,7 @@ func TestIntegration(t *testing.T) {
 		t.Fatal(err, string(data))
 	}
 	q := stats.Quality[0]
-	if q.Rated != 14 || q.Complete != 1 || q.P != 1 || q.Success != 1 || math.Abs(q.NDCG-1) > 1e-6 {
+	if q.Rated != 14 || q.Complete != 1 || q.P != 1 || q.Success != 0 || math.Abs(q.NDCG-1) > 1e-6 {
 		t.Fatal(string(data))
 	}
 

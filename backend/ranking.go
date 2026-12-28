@@ -14,11 +14,19 @@ import (
 
 const horizon = 30
 const dim = 10
-const algorithm = "linear-v1"
+const algorithm = "linear-v2"
+
+func recommendationSession(s string) string {
+	if s == "" {
+		return ""
+	}
+	return algorithm + ":" + s
+}
 
 func (c Config) version() string {
 	// Do not record endpoints, credentials or schedules.
 	c.Cron, c.OllamaURL, c.RSSHubURL = "", "", ""
+	c.SeedUntil = 0 // ignore retired setting, including when persisted in older installations
 	b, _ := json.Marshal(c)
 	return fmt.Sprintf("%s-%x", algorithm, sha256.Sum256(b))[:len(algorithm)+9]
 }
@@ -219,6 +227,57 @@ func history(ctx context.Context, tx pgx.Tx, cfg Config) ([]sample, error) {
 	return hist, rows.Err()
 }
 
+func warmSlate(ctx context.Context, tx pgx.Tx, list []Article, cfg Config) ([]*candidate, map[int64]Article, error) {
+	hist, err := history(ctx, tx, cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	byID := map[int64]Article{}
+	ids := []int64{}
+	for _, a := range list {
+		if a.UserRating == nil && a.FinalScore != nil && a.Embedded {
+			byID[a.ID] = a
+			ids = append(ids, a.ID)
+		}
+	}
+	rows, err := tx.Query(ctx, `SELECT id,embedding::text,text_len,feed_score FROM articles WHERE id=ANY($1) AND feed_id IS NOT NULL AND embedding IS NOT NULL AND feed_score IS NOT NULL AND score_version=$2 AND user_rating IS NULL ORDER BY published_at DESC,id DESC`, ids, cfg.version())
+	if err != nil {
+		return nil, nil, err
+	}
+	var pool []*candidate
+	now := time.Now()
+	for rows.Next() {
+		c := &candidate{}
+		var raw string
+		var length int
+		var source float64
+		if err = rows.Scan(&c.id, &raw, &length, &source); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		if err = json.Unmarshal([]byte(raw), &c.vec); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		norm := math.Sqrt(dot(c.vec, c.vec))
+		if norm == 0 {
+			continue
+		}
+		for j := range c.vec {
+			c.vec[j] /= norm
+		}
+		a := byID[c.id]
+		c.relevance = (*a.FinalScore - 1) / 4
+		c.x = features(a, c.vec, now.Sub(a.PublishedAt).Hours()/24, length, source)
+		pool = append(pool, c)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	control := rand.IntN(100) < cfg.ControlPercent
+	return arrange(pool, cfg, hist, control), byID, nil
+}
+
 // Freeze a session's recommendations in PostgreSQL. Polling only reads them.
 func (p *Pipeline) recommend(ctx context.Context, session string, list []Article) ([]ranked, error) {
 	tx, err := p.db.Begin(ctx)
@@ -254,54 +313,27 @@ func (p *Pipeline) recommend(ctx context.Context, session string, list []Article
 		if err != nil {
 			return nil, err
 		}
-		hist, err := history(ctx, tx, cfg)
+		evidence, err := coldEvidence(ctx, tx, cfg)
 		if err != nil {
 			return nil, err
 		}
-		byID := map[int64]Article{}
-		ids := []int64{}
-		for _, a := range list {
-			if a.UserRating == nil && a.FinalScore != nil && a.Embedded {
-				byID[a.ID] = a
-				ids = append(ids, a.ID)
+		weight := coldWeight(evidence)
+		var arranged []*candidate
+		var byID map[int64]Article
+		if weight > 0 {
+			arranged, byID, err = coldSlate(ctx, tx, list, cfg, weight)
+		} else {
+			arranged, byID, err = warmSlate(ctx, tx, list, cfg)
+			// After settings changes or before initial embeddings/scoring,
+			// fall back on real feedback and fresh articles, not stale models.
+			if err == nil && len(arranged) == 0 {
+				arranged, byID, err = coldSlate(ctx, tx, list, cfg, .35)
 			}
 		}
-		rows, err := tx.Query(ctx, `SELECT id,embedding::text,text_len,feed_score FROM articles WHERE id=ANY($1) AND feed_id IS NOT NULL AND embedding IS NOT NULL AND feed_score IS NOT NULL AND score_version=$2 AND user_rating IS NULL ORDER BY published_at DESC,id DESC`, ids, cfg.version())
 		if err != nil {
 			return nil, err
 		}
-		var pool []*candidate
-		now := time.Now()
-		for rows.Next() {
-			c := &candidate{}
-			var raw string
-			var length int
-			var source float64
-			if err = rows.Scan(&c.id, &raw, &length, &source); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			if err = json.Unmarshal([]byte(raw), &c.vec); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			norm := math.Sqrt(dot(c.vec, c.vec))
-			if norm == 0 {
-				continue
-			}
-			for j := range c.vec {
-				c.vec[j] /= norm
-			}
-			a := byID[c.id]
-			c.relevance = (*a.FinalScore - 1) / 4
-			c.x = features(a, c.vec, now.Sub(a.PublishedAt).Hours()/24, length, source)
-			pool = append(pool, c)
-		}
-		if err = rows.Err(); err != nil {
-			return nil, err
-		}
-		control := rand.IntN(100) < cfg.ControlPercent
-		for _, c := range arrange(pool, cfg, hist, control) {
+		for _, c := range arranged {
 			a := byID[c.id]
 			_, err = tx.Exec(ctx, `INSERT INTO recommendations(session_id,position,article_id,version,model,prediction,baseline,knn,confidence,priority,reason,probability,features,diversity,feed_id)
     SELECT $1,$2,id,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,feed_id FROM articles WHERE id=$14`,
@@ -311,6 +343,13 @@ func (p *Pipeline) recommend(ctx context.Context, session string, list []Article
 			}
 			c.Priority = float64(float32(c.Priority)) // Match the persisted PostgreSQL real on the first response.
 			scores[c.id] = &c.Decision
+			if c.Reason == "cold" {
+				// PostgreSQL real stores a rounded prediction and confidence.
+				x := float64(float32(*a.FinalScore))
+				a.FinalScore = &x
+				a.Confidence = float64(float32(a.Confidence))
+				frozen[c.id] = a
+			}
 		}
 	}
 	if err = tx.Commit(ctx); err != nil {

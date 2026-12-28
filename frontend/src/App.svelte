@@ -44,7 +44,6 @@
   let mapRevision = $state(0);
   let q = $state('');
   let sort = $state('rank');
-  let showSeed = $state(false);
   let sel = $state(null);
   // rating in tenths, Letterboxd-style: the pointer's x over the stars picks 1.0–5.0, a spring eases the fill
   let preview = $state(null);
@@ -124,7 +123,7 @@
   let session = $state(sessionID());
   let slate = $state('');
   const tracking = $derived(view === 'read' && sort === 'rank' && source === 'all' && !q.trim() && !menu);
-  const reasons = { rank: 'По интересам', diversity: 'Разнообразие', control: 'Контроль', thompson: 'Исследование' };
+  const reasons = { rank: 'По интересам', diversity: 'Разнообразие', control: 'Контроль', thompson: 'Исследование', cold: 'Адаптация' };
   const seen = new Set();
   const visible = new Set();
   let flushTimer;
@@ -207,14 +206,14 @@
     original = JSON.stringify(data);
     cfg = data;
   }
-  async function load(seed = showSeed, manual = false) {
+  async function load(manual = false) {
     const id = ++refreshId;
     loadScope();
     if (manual) {
       void flushImpressions();
       session = sessionID();
     }
-    const requested = session + (seed ? '-seed' : '');
+    const requested = session;
     loading = true;
     const resources = [
       [
@@ -229,7 +228,7 @@
       ],
       [
         'Статьи',
-        '/articles?seed=' + seed + '&session=' + requested,
+        '/articles?session=' + requested,
         (data) => {
           if (slate !== requested) {
             seen.clear();
@@ -372,13 +371,16 @@
   const rate = (n) =>
     act(async () => {
       const id = sel.article.id;
+      const adapting = (stats?.cold_weight ?? 1) > 0 || articles.some(a => a.id === id && a.selection_reason === 'cold');
       try {
         await send('POST', '/articles/' + id + '/rating', { rating: n, session: sel.fromSession });
         if (sel?.article.id === id) {
           sel.article.user_rating = n;
           popped++;
         }
-        load();
+        // A new cold slate picks up the explicit rating immediately; ordinary
+        // background polling still keeps the order of the existing session.
+        load(adapting);
       } finally {
         if (sel?.article.id === id) preview = null;
       }
@@ -649,7 +651,7 @@
           aria-label="Обновить"
           title="Обновить данные и собрать новую подборку"
           disabled={loading}
-          onclick={() => load(showSeed, true)}
+          onclick={() => load(true)}
         >
           <Icon name="refresh" size={17} class={loading ? 'animate-spin' : ''} />
         </button>
@@ -691,7 +693,7 @@
                 {pending['Запуск'] ? 'Запускаем…' : busy ? 'Идёт обработка…' : 'Повторить обработку'}
               </button>
             {/if}
-            <button class="underline" disabled={loading} onclick={() => load(showSeed, true)}>Проверить снова</button>
+            <button class="underline" disabled={loading} onclick={() => load(true)}>Проверить снова</button>
           {/if}
         </div>
         <button
@@ -736,14 +738,7 @@
           <h1 title={sourceTitle} class="truncate">{sourceTitle}</h1>
           <div class="flex items-center justify-between gap-2">
             <span class="font-bold text-lg">Посты · {list.length}</span>
-            <label class="flex items-center gap-2 text-mute text-sm cursor-pointer">
-              <input
-                type="checkbox"
-                class="toggle toggle-xs"
-                bind:checked={showSeed}
-                onchange={(e) => load(e.currentTarget.checked)}
-              /> Датасет
-            </label>
+
           </div>
           <label class="input w-full mt-4">
             <Icon name="search" size={17} />
@@ -775,7 +770,7 @@
             >
               <span class="press-content">
                 <span class="flex items-center gap-2">
-                  <b class="flex-1 truncate">{a.feed || a.author || 'Датасет'}</b>
+                  <b class="flex-1 truncate">{a.feed || a.author || 'Источник'}</b>
                   <small>{ago(a.published_at)}</small>
                 </span>
                 <span class="line-clamp-2">{a.title}</span>

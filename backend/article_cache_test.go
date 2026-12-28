@@ -136,7 +136,8 @@ func TestArticleReaderAPI(t *testing.T) {
  CREATE TEMP TABLE articles(id bigint PRIMARY KEY,guid text,title text,url text,author text,feed_id integer,
  published_at timestamptz,knn_score real,final_score real,nn_dist real,is_outlier boolean,
  user_rating real,embedding bytea,confidence real,base_score real,ridge_used boolean);
- INSERT INTO articles VALUES (1,'post','Title','','',NULL,now(),NULL,NULL,NULL,false,NULL,NULL,0,NULL,false)`)
+ INSERT INTO feeds VALUES(1,'Fixture','/fixture');
+ INSERT INTO articles VALUES (1,'post','Title','','',1,now(),NULL,NULL,NULL,false,NULL,NULL,0,NULL,false)`)
 	var gets atomic.Int32
 	objects := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("ETag", `"fixture"`)

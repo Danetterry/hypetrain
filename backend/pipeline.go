@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -354,12 +353,12 @@ func (p *Pipeline) embedNew(ctx context.Context, cfg Config) (int, error) {
 	}
 	n := 0
 	var total int
-	if err := p.db.QueryRow(ctx, "SELECT count(*) FROM articles WHERE embedding IS NULL").Scan(&total); err != nil {
+	if err := p.db.QueryRow(ctx, "SELECT count(*) FROM articles WHERE feed_id IS NOT NULL AND embedding IS NULL").Scan(&total); err != nil {
 		return 0, err
 	}
 	p.stage("Построение векторов", 0, total, "статей")
 	for {
-		rows, _ := p.db.Query(ctx, `SELECT id, guid FROM articles WHERE embedding IS NULL ORDER BY id LIMIT $1`, embedBatch)
+		rows, _ := p.db.Query(ctx, `SELECT id, guid FROM articles WHERE feed_id IS NOT NULL AND embedding IS NULL ORDER BY id LIMIT $1`, embedBatch)
 		batch, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
 		if err != nil || len(batch) == 0 {
 			return n, err
@@ -441,45 +440,13 @@ func embedPrefix(ctx context.Context, c *http.Client, cfg Config, inputs []strin
 const nnSQL = `
 UPDATE articles a SET nn_dist = (
 	SELECT a.embedding <-> b.embedding FROM articles b
-	WHERE b.id <> a.id AND b.embedding IS NOT NULL
+	WHERE b.id <> a.id AND b.feed_id IS NOT NULL AND b.embedding IS NOT NULL
 	ORDER BY a.embedding <-> b.embedding LIMIT 1)
-WHERE a.embedding IS NOT NULL`
+WHERE a.feed_id IS NOT NULL AND a.embedding IS NOT NULL`
 
 const outlierSQL = `
-UPDATE articles SET is_outlier = coalesce(nn_dist > (
-	SELECT avg(nn_dist) + $1 * stddev_pop(nn_dist) FROM articles WHERE nn_dist IS NOT NULL), false)`
-
-//go:embed seed.json
-var seedJSON []byte
-
-// seed loads a small hand-rated dataset so KNN works before the user rates anything.
-func (p *Pipeline) seed(ctx context.Context) error {
-	var n int
-	if err := p.db.QueryRow(ctx, `SELECT count(*) FROM articles WHERE feed_id IS NULL`).Scan(&n); err != nil || n > 0 {
-		return err
-	}
-	var items []json.RawMessage
-	if err := json.Unmarshal(seedJSON, &items); err != nil {
-		return err
-	}
-	for _, raw := range items {
-		var it struct {
-			Item
-			Rating float64 `json:"rating"`
-		}
-		if err := json.Unmarshal(raw, &it); err != nil {
-			return err
-		}
-		if err := p.st.Put(ctx, it.ID, raw); err != nil {
-			return err
-		}
-		if _, err := p.db.Exec(ctx, `INSERT INTO articles (guid, title, published_at, text_len, user_rating)
-			VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`, it.ID, it.Title, it.Published(), len(it.Text()), it.Rating); err != nil {
-			return err
-		}
-	}
-	return nil
-}
+UPDATE articles a SET is_outlier = coalesce(nn_dist > (
+	SELECT avg(nn_dist) + $1 * stddev_pop(nn_dist) FROM articles WHERE feed_id IS NOT NULL AND nn_dist IS NOT NULL), false) WHERE a.feed_id IS NOT NULL`
 
 func doJSON(ctx context.Context, c *http.Client, method, url string, body, out any) error {
 	var rd io.Reader

@@ -13,7 +13,7 @@ import (
 
 // Config is everything tunable from the web UI; env vars only seed the first row.
 type Config struct {
-	SeedUntil      int     `json:"seed_until"`
+	SeedUntil      int     `json:"seed_until,omitempty"` // retained for existing config round trips; no longer used
 	HalfLife       float64 `json:"half_life"`
 	FeedPrior      float64 `json:"feed_prior"`
 	FeedWeight     float64 `json:"feed_weight"`
@@ -36,7 +36,7 @@ type Config struct {
 
 func defaultConfig() Config {
 	return Config{
-		SeedUntil: 100, HalfLife: 90, FeedPrior: 10, FeedWeight: .2,
+		HalfLife: 90, FeedPrior: 10, FeedWeight: .2,
 		RidgeLimit: .5, MMR: .8, Explore: 2, ThompsonScale: .35, ControlPercent: 10,
 		Cron:          env("CRON", "*/30 * * * *"),
 		RSSHubURL:     env("RSSHUB_URL", "http://localhost:1200"),
@@ -71,7 +71,7 @@ func (c *Config) normalize() error {
 		return errors.New("knn_k must be in [1, 100]")
 	case c.MinTrain < 2:
 		return errors.New("min_train must be >= 2")
-	case c.SeedUntil < 0 || c.SeedUntil > 10000 || c.HalfLife < 0 || c.HalfLife > 36500 || c.FeedPrior < .1 || c.FeedPrior > 10000 || c.FeedWeight < 0 || c.FeedWeight > 1:
+	case c.HalfLife < 0 || c.HalfLife > 36500 || c.FeedPrior < .1 || c.FeedPrior > 10000 || c.FeedWeight < 0 || c.FeedWeight > 1:
 		return errors.New("Проверьте веса источников и сроки затухания")
 	case c.RidgeLimit < 0 || c.RidgeLimit > 1 || c.MMR < 0 || c.MMR > 1 || c.Explore < 0 || c.Explore > 5 || c.ThompsonScale < .01 || c.ThompsonScale > 5 || c.ControlPercent < 0 || c.ControlPercent > 100:
 		return errors.New("Недопустимые параметры ранжирования")

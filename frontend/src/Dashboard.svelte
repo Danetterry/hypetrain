@@ -200,7 +200,7 @@
     {@render pageHead(
       'Дашборд',
       `${feeds.length} ${plural(feeds.length, ['фид', 'фида', 'фидов'])}`,
-      'Сводка включает датасет. В подборках до 300 статей из ленты.',
+      'Сводка по вашим подпискам. В подборках до 300 статей из ленты.',
     )}
     <div class="flex flex-wrap gap-2 relative" bind:this={controls}>
       <button
@@ -359,7 +359,7 @@
                   <span class="text-[30px] font-semibold num">{stats?.rated ?? '—'}</span><span
                     class="text-mute text-sm num"
                   >
-                    с датасетом
+                    лично
                   </span>
                 </span>
               </div>

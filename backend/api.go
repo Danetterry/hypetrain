@@ -38,7 +38,7 @@ type Article struct {
 	RidgeUsed   bool      `json:"ridge_used"`
 }
 
-const articleSelect = `SELECT a.id, a.guid, a.title, a.url, a.author, a.feed_id, coalesce(nullif(f.title, ''), f.route, 'dataset'),
+const articleSelect = `SELECT a.id, a.guid, a.title, a.url, a.author, a.feed_id, coalesce(nullif(f.title, ''), f.route, 'Архив'),
 	a.published_at, a.knn_score, a.final_score, a.nn_dist, a.is_outlier, a.user_rating, a.embedding IS NOT NULL,a.confidence,coalesce(a.base_score,3),a.ridge_used
 	FROM articles a LEFT JOIN feeds f ON f.id = a.feed_id `
 
@@ -162,6 +162,7 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 			http.Error(w, "invalid session", 400)
 			return
 		}
+		session = recommendationSession(session)
 		// Scope before LIMIT, without changing the global recommendation session.
 		var folder *string
 		var feedID *int64
@@ -182,11 +183,17 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 		}
 		if folder == nil && feedID == nil && session != "" && (qs.Get("sort") == "" || qs.Get("sort") == "rank") && qs.Get("q") == "" {
 			// Include new candidates even if they would miss a pure top-score cutoff.
-			rows, _ := db.Query(r.Context(), articleSelect+`
- WHERE ($1 OR a.feed_id IS NOT NULL)
- ORDER BY EXISTS(SELECT 1 FROM recommendations r WHERE r.session_id=$2 AND r.article_id=a.id) DESC,
+			rows, _ := db.Query(r.Context(), `WITH balanced AS MATERIALIZED (
+ SELECT x.id FROM feeds f CROSS JOIN LATERAL (
+  SELECT id,published_at,row_number() OVER(ORDER BY published_at DESC,id DESC) slot
+  FROM articles WHERE feed_id=f.id AND user_rating IS NULL ORDER BY published_at DESC,id DESC LIMIT 3
+ ) x ORDER BY x.slot,x.published_at DESC,x.id DESC LIMIT 100
+) `+articleSelect+`
+ WHERE a.feed_id IS NOT NULL
+ ORDER BY EXISTS(SELECT 1 FROM recommendations r WHERE r.session_id=$1 AND r.article_id=a.id) DESC,
+ a.id IN (SELECT id FROM balanced) DESC,
  a.id IN (SELECT id FROM articles WHERE feed_id IS NOT NULL AND user_rating IS NULL ORDER BY published_at DESC,id DESC LIMIT 80) DESC,
- a.final_score DESC NULLS LAST,a.published_at DESC,a.id DESC LIMIT 300`, qs.Get("seed") == "true", session)
+ a.final_score DESC NULLS LAST,a.published_at DESC,a.id DESC LIMIT 300`, session)
 			list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Article])
 			if err != nil {
 				reply(w, nil, err)
@@ -204,9 +211,9 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 			return
 		}
 		rows, _ := db.Query(r.Context(), articleSelect+`
-			WHERE ($1 = '' OR a.title ILIKE '%' || $1 || '%') AND ($2 OR a.feed_id IS NOT NULL)
-			AND ($3::text IS NULL OR f.folder = $3 OR ($3 <> '' AND starts_with(f.folder, $3 || '/'))) AND ($4::int IS NULL OR a.feed_id = $4)
-			ORDER BY `+order+` LIMIT 300`, qs.Get("q"), qs.Get("seed") == "true", folder, feedID)
+			WHERE ($1 = '' OR a.title ILIKE '%' || $1 || '%') AND a.feed_id IS NOT NULL
+			AND ($2::text IS NULL OR f.folder = $2 OR ($2 <> '' AND starts_with(f.folder, $2 || '/'))) AND ($3::int IS NULL OR a.feed_id = $3)
+			ORDER BY `+order+` LIMIT 300`, qs.Get("q"), folder, feedID)
 		list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Article])
 		reply(w, list, err)
 	})
@@ -216,7 +223,7 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 		if !ok {
 			return
 		}
-		rows, err := db.Query(r.Context(), articleSelect+`WHERE a.id = $1`, id)
+		rows, err := db.Query(r.Context(), articleSelect+`WHERE a.id = $1 AND a.feed_id IS NOT NULL`, id)
 		if err != nil {
 			reply(w, nil, err)
 			return
@@ -536,7 +543,7 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 			}
 			changed = old.EmbedModel != cfg.EmbedModel || old.EmbedMaxChars != cfg.EmbedMaxChars || old.OllamaURL != cfg.OllamaURL
 			if changed {
-				if _, err = tx.Exec(r.Context(), `UPDATE articles SET score_version=NULL,embedding=NULL,knn_score=NULL,nn_dist=NULL,final_score=NULL,confidence=0,base_score=NULL,feed_score=NULL,ridge_used=false,is_outlier=false`); err != nil {
+				if _, err = tx.Exec(r.Context(), `UPDATE articles SET score_version=NULL,embedding=NULL,knn_score=NULL,nn_dist=NULL,final_score=NULL,confidence=0,base_score=NULL,feed_score=NULL,ridge_used=false,is_outlier=false WHERE feed_id IS NOT NULL`); err != nil {
 					return err
 				}
 			}
@@ -606,14 +613,14 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 		ctx := r.Context()
 		var total, embedded, rated, outliers int
 		var avg *float64
-		err := db.QueryRow(ctx, `SELECT count(*) FILTER (WHERE feed_id IS NOT NULL), count(*) FILTER (WHERE embedding IS NOT NULL),
+		err := db.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE embedding IS NOT NULL),
 			count(*) FILTER (WHERE user_rating IS NOT NULL), count(*) FILTER (WHERE is_outlier), avg(final_score)::float8
-			FROM articles`).Scan(&total, &embedded, &rated, &outliers, &avg)
+			FROM articles WHERE feed_id IS NOT NULL`).Scan(&total, &embedded, &rated, &outliers, &avg)
 
 		hist := make([]int, 8)
 		var b, n int
 		rows, _ := db.Query(ctx, `SELECT width_bucket(final_score, 1, 5.000001, 8), count(*) FROM articles
-			WHERE final_score BETWEEN 1 AND 5 GROUP BY 1`)
+			WHERE feed_id IS NOT NULL AND final_score BETWEEN 1 AND 5 GROUP BY 1`)
 		_, errH := pgx.ForEachRow(rows, []any{&b, &n}, func() error { hist[b-1] = n; return nil })
 
 		rows, _ = db.Query(ctx, `SELECT to_char(d, 'DD.MM'), count(a.id)::int
@@ -629,16 +636,18 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 		errQ := db.QueryRow(ctx, qualitySQL).Scan(&quality)
 		cfg, errC := loadConfig(ctx, db)
 		var labels int
-		errL := db.QueryRow(ctx, `SELECT count(*) FROM rating_events WHERE previous IS NULL AND session_id IS NOT NULL AND version=$1`, cfg.version()).Scan(&labels)
+		errL := db.QueryRow(ctx, `SELECT count(*) FROM rating_events e JOIN recommendations r USING(session_id,article_id)
+			WHERE e.previous IS NULL AND e.version=$1 AND cardinality(r.features)=10`, cfg.version()).Scan(&labels)
 		var ridge bool
 		var personal int
-		errP := db.QueryRow(ctx, "SELECT coalesce(bool_or(ridge_used),false),count(*) FILTER (WHERE feed_id IS NOT NULL AND user_rating IS NOT NULL) FROM articles").Scan(&ridge, &personal)
+		errP := db.QueryRow(ctx, "SELECT coalesce(bool_or(ridge_used),false),count(*) FILTER (WHERE user_rating IS NOT NULL) FROM articles WHERE feed_id IS NOT NULL").Scan(&ridge, &personal)
+		evidence, errE := coldEvidence(ctx, db, cfg)
 		reply(w, map[string]any{
-			"version": cfg.version(), "labels": labels, "seed_weight": seedPower(personal, cfg.SeedUntil),
+			"version": cfg.version(), "labels": labels, "cold_weight": coldWeight(evidence),
 			"progress": p.status(), "quality": quality, "ridge_active": ridge, "personal": personal,
 			"articles": total, "embedded": embedded, "rated": rated, "outliers": outliers, "avg_score": avg,
 			"hist": hist, "daily": daily, "runs": runs, "running": p.running.Load(), "job_error": p.jobError.Load(), "next_run": p.nextRun(),
-		}, errors.Join(err, errH, errD, errR, errQ, errP, errC, errL))
+		}, errors.Join(err, errH, errD, errR, errQ, errP, errC, errL, errE))
 	})
 
 	// shortcut: PCA runs on every request over the newest 1000 vectors; cache it per run if the map gets slow
@@ -651,7 +660,7 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 			Y     float64  `json:"y"`
 		}
 		rows, _ := db.Query(r.Context(), `SELECT id, title, coalesce(user_rating, final_score), embedding::text
-			FROM articles WHERE embedding IS NOT NULL ORDER BY id DESC LIMIT 1000`)
+			FROM articles WHERE feed_id IS NOT NULL AND embedding IS NOT NULL ORDER BY id DESC LIMIT 1000`)
 		pts := []Point{}
 		var X [][]float64
 		var id int64

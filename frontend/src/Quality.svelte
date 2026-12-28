@@ -45,12 +45,12 @@
       {/if}
       <div>
         <div class="flex justify-between gap-3">
-          <strong>Вес стартовых данных</strong><span class="num">{pct(stats.seed_weight)}</span>
+          <strong>Стартовая адаптация</strong><span class="num">{pct(stats.cold_weight)}</span>
         </div>
-        <progress class="progress h-1.5 w-full" aria-label="Вес стартовых данных" value={stats.seed_weight} max="1"
+        <progress class="progress h-1.5 w-full" aria-label="Вес стартовой адаптации" value={stats.cold_weight ?? 0} max="1"
         ></progress>
         <span class="text-mute">
-          {stats.seed_weight > 0 ? 'Отключатся после ' + cfg?.seed_until + ' личных оценок' : 'Только личные оценки'}
+          {stats.cold_weight > 0 ? 'Свежие темы из ваших подписок; первые оценки сразу меняют подборку' : 'Подборка опирается на ваши оценки'}
         </span>
       </div>
     </div>

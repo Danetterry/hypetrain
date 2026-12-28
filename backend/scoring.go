@@ -27,7 +27,7 @@ type aggregate struct{ sum, weight float64 }
 
 func (a aggregate) mean(prior, n float64) float64 { return (a.sum + prior*n) / (a.weight + n) }
 
-// Each pool supplies its own neighbours so a fading seed cannot displace personal examples.
+// Predict from explicit ratings on real subscribed articles only.
 func predict(ns []neighbor, prior float64, source aggregate, cfg Config) estimate {
 	out := estimate{feed: source.mean(prior, cfg.FeedPrior)}
 	var w, w2, y, y2, dist, power float64
@@ -147,22 +147,11 @@ SELECT a.id,coalesce(a.feed_id,0),a.published_at,a.text_len,a.user_rating,
 FROM articles a
 LEFT JOIN LATERAL (
  SELECT array_agg(r) r,array_agg(d) d,array_agg(id) ids FROM (
-  (SELECT b.id,b.user_rating r,b.embedding <-> a.embedding d FROM articles b
+  SELECT b.id,b.user_rating r,b.embedding <-> a.embedding d FROM articles b
    WHERE b.user_rating IS NOT NULL AND b.embedding IS NOT NULL AND b.feed_id IS NOT NULL AND b.id<>a.id
-   ORDER BY b.embedding <-> a.embedding LIMIT $1)
-  UNION ALL
-  (SELECT b.id,b.user_rating,b.embedding <-> a.embedding FROM articles b
-   WHERE b.user_rating IS NOT NULL AND b.embedding IS NOT NULL AND b.feed_id IS NULL AND b.id<>a.id
-   ORDER BY b.embedding <-> a.embedding LIMIT $2)
+   ORDER BY b.embedding <-> a.embedding LIMIT $1
  ) candidates
-) n ON true WHERE a.embedding IS NOT NULL`
-
-func seedPower(count, until int) float64 {
-	if count >= until {
-		return 0
-	}
-	return math.Pow(1-float64(count)/float64(until), 3)
-}
+) n ON true WHERE a.feed_id IS NOT NULL AND a.embedding IS NOT NULL`
 
 func (p *Pipeline) score(ctx context.Context, cfg Config, geometry bool) (int, error) {
 	tx, err := p.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
@@ -214,17 +203,12 @@ func (p *Pipeline) score(ctx context.Context, cfg Config, geometry bool) (int, e
 	if err = rows.Err(); err != nil {
 		return 0, err
 	}
-	seedWeight, seedK := 0., 0
-	if len(weights) < cfg.SeedUntil {
-		seedWeight = seedPower(len(weights), cfg.SeedUntil)
-		seedK = cfg.KNNK
-	}
 	var total int
-	if err = tx.QueryRow(ctx, "SELECT count(*) FROM articles WHERE embedding IS NOT NULL").Scan(&total); err != nil {
+	if err = tx.QueryRow(ctx, "SELECT count(*) FROM articles WHERE feed_id IS NOT NULL AND embedding IS NOT NULL").Scan(&total); err != nil {
 		return 0, err
 	}
 	p.stage("Расчёт рекомендаций", 0, total, "статей")
-	rows, err = tx.Query(ctx, neighborsSQL, cfg.KNNK, seedK)
+	rows, err = tx.Query(ctx, neighborsSQL, cfg.KNNK)
 	if err != nil {
 		return 0, err
 	}
@@ -253,10 +237,7 @@ func (p *Pipeline) score(ctx context.Context, cfg Config, geometry bool) (int, e
 		}
 		var ns []neighbor
 		for i, j := range neighbors {
-			w, personal := weights[j]
-			if !personal {
-				w = seedWeight
-			}
+			w := weights[j]
 			ns = append(ns, neighbor{ratings[i], distances[i], w})
 		}
 		sort.SliceStable(ns, func(i, j int) bool { return ns[i].weight/(ns[i].d+.05) > ns[j].weight/(ns[j].d+.05) })

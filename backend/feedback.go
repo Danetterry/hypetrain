@@ -19,6 +19,7 @@ func impressions(db *pgxpool.Pool) http.HandlerFunc {
 			http.Error(w, "Некорректная сессия", 400)
 			return
 		}
+		b.Session = recommendationSession(b.Session)
 		_, err := db.Exec(r.Context(), `UPDATE recommendations SET shown_at=clock_timestamp()
     WHERE session_id=$1 AND article_id=ANY($2) AND shown_at IS NULL`, b.Session, b.IDs)
 		if err != nil {
@@ -30,10 +31,11 @@ func impressions(db *pgxpool.Pool) http.HandlerFunc {
 }
 
 func rate(ctx context.Context, db *pgxpool.Pool, id int64, rating float64, session string) error {
+	session = recommendationSession(session)
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		var prev, pred *float64
 		var personal bool
-		if err := tx.QueryRow(ctx, `SELECT user_rating,final_score,feed_id IS NOT NULL FROM articles WHERE id=$1 FOR UPDATE`, id).Scan(&prev, &pred, &personal); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT user_rating,final_score,feed_id IS NOT NULL FROM articles WHERE id=$1 AND feed_id IS NOT NULL FOR UPDATE`, id).Scan(&prev, &pred, &personal); err != nil {
 			return err
 		}
 		if personal {
@@ -74,7 +76,7 @@ WITH shown AS (
  SELECT session_id,version,model,control,
   CASE WHEN count(rating)=10 THEN count(*) FILTER(WHERE rating>=4)/10.0 END precision10,
   CASE WHEN count(rating)=10 THEN sum((power(2,rating)-1)/ln(position+1))/nullif(sum((power(2,rating)-1)/ln(ideal+1)),0) END ndcg10,
-  CASE WHEN count(*)=10 THEN sum(diversity*(position-1))/45 END diversity10
+  CASE WHEN count(*)=10 AND count(diversity)=9 THEN sum(diversity*(position-1))/45 END diversity10
  FROM ranked GROUP BY session_id,version,model,control
 ), groups AS (
  SELECT version,model,control,max(shown_at) last_at,count(*) shown,count(rating) rated,

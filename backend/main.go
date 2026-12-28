@@ -44,7 +44,6 @@ func main() {
 	check(err)
 
 	p := &Pipeline{db: db, st: st, sched: cron.New()}
-	check(p.seed(ctx))
 	cfg, err := loadConfig(ctx, db)
 	check(err)
 	check(p.schedule(cfg.Cron))

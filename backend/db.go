@@ -36,7 +36,7 @@ ALTER TABLE feeds ADD COLUMN IF NOT EXISTS folder text NOT NULL DEFAULT '';
 ` + folderSchema + `
 CREATE TABLE IF NOT EXISTS articles (
 	id           bigserial PRIMARY KEY,
-	feed_id      int REFERENCES feeds(id) ON DELETE CASCADE, -- NULL = built-in rated dataset
+	feed_id      int REFERENCES feeds(id) ON DELETE CASCADE, -- NULL = retained legacy rows, not used by recommendations
 	guid         text UNIQUE NOT NULL,
 	url          text NOT NULL DEFAULT '',
 	title        text NOT NULL,
@@ -97,8 +97,16 @@ CREATE TABLE IF NOT EXISTS runs (
 	error       text NOT NULL DEFAULT ''
 );
 
-INSERT INTO feeds (route) SELECT r FROM unnest(ARRAY['/hackernews/best', '/github/trending/daily/go']) r
-WHERE NOT EXISTS (SELECT 1 FROM feeds);
+-- Invalidate only old derived predictions incorporating the retired examples.
+-- Keep article identity, body, embedding, explicit rating and historical events.
+UPDATE articles SET final_score=NULL, knn_score=NULL, confidence=0, base_score=NULL, feed_score=NULL,
+ nn_dist=NULL, is_outlier=false, ridge_used=false, score_version=NULL
+WHERE feed_id IS NOT NULL AND coalesce(score_version,'') NOT LIKE 'linear-v2-%'
+ AND (score_version IS NOT NULL OR final_score IS NOT NULL OR nn_dist IS NOT NULL OR is_outlier);
+CREATE INDEX IF NOT EXISTS articles_recent_unrated_idx ON articles (feed_id,published_at DESC,id DESC)
+ WHERE feed_id IS NOT NULL AND user_rating IS NULL;
+CREATE INDEX IF NOT EXISTS articles_recent_feedback_idx ON articles (rated_at DESC NULLS LAST,id DESC)
+ WHERE feed_id IS NOT NULL AND user_rating IS NOT NULL;
 `
 
 func migrate(ctx context.Context, db *pgxpool.Pool) error {

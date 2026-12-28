@@ -53,7 +53,7 @@ const impressions = new Set();
 const stats = {
   personal: 17,
   labels: 11,
-  seed_weight: 0.57,
+  cold_weight: 0.57,
   quality: [
     {
       version: 'linear-v1-abcd1234',
@@ -366,11 +366,12 @@ try {
   await btn('Tor').click();
   await shot('tor-wide');
   await btn('Отменить').click();
-  const seed = page.locator('[name=seed_until]');
-  await btn('Увеличить — Стартовые примеры').click();
-  assert.equal(await seed.inputValue(), '101');
-  await btn('Уменьшить — Стартовые примеры').click();
-  assert.equal(await seed.inputValue(), '100');
+  assert.equal(await page.locator('[name=seed_until]').count(), 0);
+  const prior = page.locator('[name=feed_prior]');
+  await btn('Увеличить — Сглаживание фида').click();
+  assert.equal(Number(await prior.inputValue()), 10.1);
+  await btn('Уменьшить — Сглаживание фида').click();
+  assert.equal(Number(await prior.inputValue()), 10);
   const model = page.locator('input[name=embed_model]');
   await page.locator('.presets[aria-label="Размер Qwen3 Embedding"] button').nth(1).click();
   assert.equal(await model.inputValue(), 'qwen3-embedding:4b');
