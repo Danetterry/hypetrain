@@ -181,7 +181,32 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 			}
 			feedID = &id
 		}
-		if folder == nil && feedID == nil && session != "" && (qs.Get("sort") == "" || qs.Get("sort") == "rank") && qs.Get("q") == "" {
+		filter := qs.Get("filter")
+		switch filter {
+		case "", "rated", "unrated", "outliers":
+		default:
+			http.Error(w, "invalid article filter", 400)
+			return
+		}
+		cfg, err := loadConfig(r.Context(), db)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			reply(w, nil, err)
+			return
+		}
+		w.Header().Set("X-Hypetrain-Ranking-Mode", cfg.RankingMode)
+		rankSort := qs.Get("sort") == "" || qs.Get("sort") == "rank"
+		if cfg.RankingMode == "fast" {
+			// Archive operations must select before LIMIT, not from a recommendation slate.
+			if rankSort && filter == "" && qs.Get("q") == "" {
+				list, err := fastRank(r.Context(), db, "", folder, feedID)
+				reply(w, list, err)
+				return
+			}
+			if qs.Get("sort") == "date" {
+				order = "least(a.published_at,a.fetched_at) DESC"
+			}
+		}
+		if folder == nil && feedID == nil && session != "" && rankSort && qs.Get("q") == "" && filter == "" {
 			// Include new candidates even if they would miss a pure top-score cutoff.
 			rows, _ := db.Query(r.Context(), `WITH balanced AS MATERIALIZED (
  SELECT x.id FROM feeds f CROSS JOIN LATERAL (
@@ -210,10 +235,16 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 			reply(w, result, err)
 			return
 		}
-		rows, _ := db.Query(r.Context(), articleSelect+`
-			WHERE ($1 = '' OR a.title ILIKE '%' || $1 || '%') AND a.feed_id IS NOT NULL
+		rows, err := db.Query(r.Context(), articleSelect+`
+			WHERE ($1 = '' OR strpos(lower(a.title),lower($1))>0) AND a.feed_id IS NOT NULL
 			AND ($2::text IS NULL OR f.folder = $2 OR ($2 <> '' AND starts_with(f.folder, $2 || '/'))) AND ($3::int IS NULL OR a.feed_id = $3)
-			ORDER BY `+order+` LIMIT 300`, qs.Get("q"), folder, feedID)
+			AND ($4='' OR ($4='rated' AND a.user_rating IS NOT NULL)
+			 OR ($4='unrated' AND a.user_rating IS NULL) OR ($4='outliers' AND a.is_outlier))
+			ORDER BY `+order+`, a.id DESC LIMIT 300`, qs.Get("q"), folder, feedID, filter)
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
 		list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Article])
 		reply(w, list, err)
 	})
@@ -239,6 +270,18 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 		}
 		item, err := st.articleBody(r.Context(), a)
 		reply(w, map[string]any{"article": a, "item": json.RawMessage(item)}, err)
+	})
+
+	mux.HandleFunc("POST /api/articles/{id}/engagement", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := pathID(w, r)
+		if !ok {
+			return
+		}
+		if err := recordReading(r.Context(), db, id); err != nil {
+			reply(w, nil, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	})
 
 	mux.HandleFunc("POST /api/articles/{id}/rating", func(w http.ResponseWriter, r *http.Request) {
@@ -535,12 +578,15 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 			http.Error(w, "Дождитесь загрузки модели", 409)
 			return
 		}
-		changed := false
+		changed, modeOnly := false, false
 		err := pgx.BeginFunc(r.Context(), db, func(tx pgx.Tx) error {
 			old, err := loadSettings(r.Context(), tx)
 			if err != nil {
 				return err
 			}
+			previousMode := old.RankingMode
+			old.RankingMode = cfg.RankingMode
+			modeOnly = previousMode != cfg.RankingMode && old == cfg
 			changed = old.EmbedModel != cfg.EmbedModel || old.EmbedMaxChars != cfg.EmbedMaxChars || old.OllamaURL != cfg.OllamaURL
 			if changed {
 				if _, err = tx.Exec(r.Context(), `UPDATE articles SET score_version=NULL,embedding=NULL,knn_score=NULL,nn_dist=NULL,final_score=NULL,confidence=0,base_score=NULL,feed_score=NULL,ridge_used=false,is_outlier=false WHERE feed_id IS NOT NULL`); err != nil {
@@ -557,7 +603,7 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 			if changed {
 				p.pullError.Store("")
 				p.pullMsg.Store("")
-			} else {
+			} else if !modeOnly {
 				p.enqueue(false, true)
 			}
 		}
@@ -646,7 +692,8 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 			"version": cfg.version(), "labels": labels, "cold_weight": coldWeight(evidence),
 			"progress": p.status(), "quality": quality, "ridge_active": ridge, "personal": personal,
 			"articles": total, "embedded": embedded, "rated": rated, "outliers": outliers, "avg_score": avg,
-			"hist": hist, "daily": daily, "runs": runs, "running": p.running.Load(), "job_error": p.jobError.Load(), "next_run": p.nextRun(),
+			"archive_counts": map[string]int{"all": total, "rated": rated, "unrated": total - rated, "outliers": outliers},
+			"hist":           hist, "daily": daily, "runs": runs, "running": p.running.Load(), "job_error": p.jobError.Load(), "next_run": p.nextRun(),
 		}, errors.Join(err, errH, errD, errR, errQ, errP, errC, errL, errE))
 	})
 

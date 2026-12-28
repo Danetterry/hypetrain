@@ -13,6 +13,7 @@ import (
 
 // Config is everything tunable from the web UI; env vars only seed the first row.
 type Config struct {
+	RankingMode    string  `json:"ranking_mode,omitempty"`
 	SeedUntil      int     `json:"seed_until,omitempty"` // retained for existing config round trips; no longer used
 	HalfLife       float64 `json:"half_life"`
 	FeedPrior      float64 `json:"feed_prior"`
@@ -36,7 +37,8 @@ type Config struct {
 
 func defaultConfig() Config {
 	return Config{
-		HalfLife: 90, FeedPrior: 10, FeedWeight: .2,
+		RankingMode: "classic",
+		HalfLife:    90, FeedPrior: 10, FeedWeight: .2,
 		RidgeLimit: .5, MMR: .8, Explore: 2, ThompsonScale: .35, ControlPercent: 10,
 		Cron:          env("CRON", "*/30 * * * *"),
 		RSSHubURL:     env("RSSHUB_URL", "http://localhost:1200"),
@@ -62,7 +64,12 @@ func (c *Config) normalize() error {
 			return fmt.Errorf("url %q must start with http:// or https://", u)
 		}
 	}
+	if c.RankingMode == "" {
+		c.RankingMode = "classic"
+	}
 	switch {
+	case c.RankingMode != "classic" && c.RankingMode != "fast":
+		return errors.New("Недопустимый режим рекомендаций")
 	case c.EmbedModel == "":
 		return errors.New("embed_model is empty")
 	case c.EmbedMaxChars < 100:

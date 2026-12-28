@@ -26,6 +26,8 @@ func recommendationSession(s string) string {
 func (c Config) version() string {
 	// Do not record endpoints, credentials or schedules.
 	c.Cron, c.OllamaURL, c.RSSHubURL = "", "", ""
+	// Request-time ranking mode does not change stored classical predictions or their version.
+	c.RankingMode = ""
 	c.SeedUntil = 0 // ignore retired setting, including when persisted in older installations
 	b, _ := json.Marshal(c)
 	return fmt.Sprintf("%s-%x", algorithm, sha256.Sum256(b))[:len(algorithm)+9]

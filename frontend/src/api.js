@@ -1,4 +1,4 @@
-export async function api(path, opts) {
+export async function api(path, { onResponse, ...opts } = {}) {
   let response;
   try {
     response = await fetch('/api' + path, { signal: AbortSignal.timeout(30000), ...opts });
@@ -7,8 +7,11 @@ export async function api(path, opts) {
   }
   if (!response.ok) {
     const message = (await response.text()).trim();
-    throw new Error(message && !message.startsWith('<') ? message : 'Ошибка сервера HTTP ' + response.status);
+    const error = new Error(message && !message.startsWith('<') ? message : 'Ошибка сервера HTTP ' + response.status);
+    error.status = response.status;
+    throw error;
   }
+  onResponse?.(response);
   if (response.status === 204 && response.headers.has('X-Feed-ID')) return Number(response.headers.get('X-Feed-ID'));
   if (response.status === 204 || response.status === 202) return;
   if (!response.headers.get('content-type')?.includes('json')) {

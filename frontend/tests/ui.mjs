@@ -50,6 +50,7 @@ const articles = Array.from({ length: 25 }, (_, id) => ({
 }));
 let progress = { running: true, work: { stage: 'Построение векторов', done: 12, total: 24, unit: 'статей' } };
 const impressions = new Set();
+const engagements = new Set();
 const stats = {
   personal: 17,
   labels: 11,
@@ -86,6 +87,7 @@ const stats = {
   runs: [],
 };
 const settings = {
+  ranking_mode: 'classic',
   seed_until: 100,
   half_life: 90,
   feed_prior: 10,
@@ -253,6 +255,10 @@ await page.route('**/api/**', async (r) => {
   }
   if (key === 'map' && failMap) return r.fulfill({ status: 500, body: 'Ошибка карты' });
   if (key === 'stats' && failStats) return r.fulfill({ status: 500, body: 'Статистика недоступна' });
+  if (action === 'engagement') {
+    engagements.add(Number(id));
+    return r.fulfill({ status: 204 });
+  }
   if (action === 'rating') {
     if (fail) return r.fulfill({ status: 500, body: 'Сбой записи' });
     articles[id].user_rating = r.request().postDataJSON().rating;
@@ -559,6 +565,36 @@ try {
       .screenshot({ path: process.env.SCREENSHOTS + '/algorithms.png' });
   await btn('Сохранить').click();
   await page.getByText('Настройки сохранены').waitFor();
+  const rankingMode = page.getByLabel('Режим ленты', { exact: true });
+  assert.equal(await rankingMode.inputValue(), 'classic');
+  await rankingMode.selectOption('fast');
+  await Promise.all([
+    page.waitForResponse(r => r.url().endsWith('/api/settings') && r.request().method() === 'PUT' && r.ok()),
+    btn('Сохранить').click(),
+  ]);
+  await page.getByText(/Последние оценки влияют сразу/).waitFor();
+  assert.equal(settings.ranking_mode, 'fast');
+  await btn('Меню').click();
+  await page.getByText('Все статьи', { exact: true }).first().click();
+  await page.getByText('Быстрая лента', { exact: true }).waitFor();
+  await page.bringToFront();
+  const unreadIndex = articles.findIndex(a => a.user_rating == null);
+  assert(unreadIndex >= 0);
+  const readPost = page.locator('.post').nth(unreadIndex);
+  await Promise.all([
+    page.waitForResponse(r => r.url().endsWith('/engagement') && r.ok(), { timeout: 15000 }),
+    readPost.click(),
+  ]);
+  assert(engagements.has(articles[unreadIndex].id));
+  await btn('Меню').click();
+  await btn('Настройки').click();
+  await rankingMode.selectOption('classic');
+  await Promise.all([
+    page.waitForResponse(r => r.url().endsWith('/api/settings') && r.request().method() === 'PUT' && r.ok()),
+    btn('Сохранить').click(),
+  ]);
+  await page.getByText(/Стабильный порядок/).waitFor();
+  assert.equal(settings.ranking_mode, 'classic');
   await btn('Меню').click();
   await page.getByText('Все статьи', { exact: true }).first().click();
   await shot('posts');

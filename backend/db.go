@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS articles (
 );
 
 ALTER TABLE articles ADD COLUMN IF NOT EXISTS rated_at timestamptz,
+ ADD COLUMN IF NOT EXISTS last_engaged_at timestamptz,
  ADD COLUMN IF NOT EXISTS confidence real NOT NULL DEFAULT 0,
  ADD COLUMN IF NOT EXISTS base_score real,
  ADD COLUMN IF NOT EXISTS feed_score real,
@@ -86,6 +87,12 @@ CREATE INDEX IF NOT EXISTS articles_embedding_idx ON articles USING hnsw (embedd
 CREATE INDEX IF NOT EXISTS articles_personal_idx ON articles USING hnsw (embedding vector_l2_ops)
  WHERE user_rating IS NOT NULL AND feed_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS articles_rated_idx ON articles USING hnsw (embedding vector_l2_ops) WHERE user_rating IS NOT NULL;
+-- Bounded fast-ranking candidate and recent feedback lookups.
+CREATE INDEX IF NOT EXISTS articles_live_source_effective_idx ON articles (feed_id,(coalesce(user_rating<=2,false)),(least(published_at,fetched_at)) DESC,id DESC) WHERE feed_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS articles_live_effective_recent_idx ON articles ((coalesce(user_rating<=2,false)),(least(published_at,fetched_at)) DESC,id DESC) WHERE feed_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS articles_live_feedback_idx ON articles (rated_at DESC,id DESC) WHERE user_rating IS NOT NULL AND feed_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS articles_live_engaged_idx ON articles (last_engaged_at DESC,id DESC) WHERE user_rating IS NULL AND feed_id IS NOT NULL;
+
 
 CREATE TABLE IF NOT EXISTS runs (
 	id          serial PRIMARY KEY,

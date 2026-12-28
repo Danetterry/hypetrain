@@ -43,6 +43,7 @@
           </span>
         </div>
       {/if}
+      {#if cfg?.ranking_mode !== 'fast'}
       <div>
         <div class="flex justify-between gap-3">
           <strong>Стартовая адаптация</strong><span class="num">{pct(stats.cold_weight)}</span>
@@ -53,6 +54,7 @@
           {stats.cold_weight > 0 ? 'Свежие темы из ваших подписок; первые оценки сразу меняют подборку' : 'Подборка опирается на ваши оценки'}
         </span>
       </div>
+      {:else}<p class="text-mute">Быстрая лента учитывает последние оценки и осознанное чтение.</p>{/if}
     </div>
   {/if}
   {#if current}

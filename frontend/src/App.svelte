@@ -1,6 +1,7 @@
 <script>
-  import { fmt, date, ago, desc, feedName } from './format.js';
+  import { fmt, date, ago, feedName } from './format.js';
   import { api, send } from './api.js';
+  import { trackReading } from './reading-engagement.js';
   import ProxyStatus from './ProxyStatus.svelte';
   import Progress from './Progress.svelte';
   import NumberControl from './NumberControl.svelte';
@@ -122,7 +123,7 @@
     Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(16).padStart(8, '0')).join('');
   let session = $state(sessionID());
   let slate = $state('');
-  const tracking = $derived(view === 'read' && sort === 'rank' && source === 'all' && !q.trim() && !menu);
+  const tracking = $derived(savedRankingMode !== 'fast' && view === 'read' && sort === 'rank' && source === 'all' && !q.trim() && !menu);
   const reasons = { rank: 'По интересам', diversity: 'Разнообразие', control: 'Контроль', thompson: 'Исследование', cold: 'Адаптация' };
   const seen = new Set();
   const visible = new Set();
@@ -201,19 +202,97 @@
   let loading = $state(true);
   let refreshId = 0;
   let original = $state('');
+  let savedRankingMode = $state('classic');
   let dirty = $derived(cfg && JSON.stringify(cfg) !== original);
+  function setRankingMode(mode) {
+    if (!['classic', 'fast'].includes(mode) || savedRankingMode === mode) return;
+    savedRankingMode = mode;
+    readCandidate = null;
+    if (sel) sel.fromSession = '';
+    if (cfg && !dirty) {
+      cfg = { ...cfg, ranking_mode: mode };
+      original = JSON.stringify(cfg);
+    }
+  }
   function setConfig(data) {
+    data = { ...data, ranking_mode: data.ranking_mode ?? 'classic' };
+    setRankingMode(data.ranking_mode);
     original = JSON.stringify(data);
     cfg = data;
   }
+  function applyArticles(data, requested) {
+    if (slate !== requested) {
+      seen.clear();
+      visible.clear();
+      slate = requested;
+    }
+    articles = data ?? [];
+    const current = articles.find((a) => a.id === sel?.article.id);
+    if (current) {
+      sel.article = current;
+      if (sel.fromSession && current.position) sel.fromSession = requested;
+      else if (!current.position) sel.fromSession = '';
+    }
+  }
+  let readerFlight = null;
+  let lastReaderRefresh = 0;
+  function readerPath(forceGlobal = false) {
+    const params = new URLSearchParams(forceGlobal || archiveQuery == null ? '' : archiveQuery);
+    if (forceGlobal || archiveQuery == null) params.set('session', session);
+    return '/articles?' + params;
+  }
+  async function refreshReader(forceGlobal = false, replace = false) {
+    const query = forceGlobal ? null : archiveQuery;
+    const path = readerPath(forceGlobal);
+    if (readerFlight?.path === path && !readerFlight.controller.signal.aborted && !replace) return readerFlight.promise;
+    readerFlight?.controller.abort();
+    const controller = new AbortController();
+    const key = session;
+    scopeLoading = true;
+    const request = { path, controller, promise: null };
+    readerFlight = request;
+    lastReaderRefresh = Date.now();
+    request.promise = (async () => {
+      const failure = query == null ? 'Статьи' : 'Подборка';
+      try {
+        let mode;
+        const data = await api(path, {
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]),
+          onResponse: r => mode = r.headers.get('X-Hypetrain-Ranking-Mode'),
+        });
+        if (controller.signal.aborted || readerFlight !== request || path !== readerPath(forceGlobal)) return;
+        setRankingMode(mode);
+        if (query == null) applyArticles(data, key);
+        else {
+          scopedKey = query;
+          scoped = data ?? [];
+          const current = scoped.find(a => a.id === sel?.article.id);
+          if (current) sel.article = current;
+        }
+        delete failures[failure];
+      } catch (e) {
+        if (!controller.signal.aborted && readerFlight === request) failures[failure] = e.message;
+      } finally {
+        if (readerFlight === request) {
+          readerFlight = null;
+          scopeLoading = false;
+        }
+      }
+    })();
+    return request.promise;
+  }
+  function refreshLiveFeed(force = false) {
+    if (savedRankingMode !== 'fast' || !online || view !== 'read') return;
+    if (!force && (readerFlight || Date.now() - lastReaderRefresh < 2500)) return;
+    return refreshReader(false, force);
+  }
   async function load(manual = false) {
     const id = ++refreshId;
-    loadScope();
     if (manual) {
       void flushImpressions();
       session = sessionID();
     }
-    const requested = session;
+
     loading = true;
     const resources = [
       [
@@ -226,29 +305,11 @@
           if (!polling && data.progress) progress = data.progress;
         },
       ],
-      [
-        'Статьи',
-        '/articles?session=' + requested,
-        (data) => {
-          if (slate !== requested) {
-            seen.clear();
-            visible.clear();
-            slate = requested;
-          }
-          articles = data ?? [];
-          const current = articles.find((a) => a.id === sel?.article.id);
-          if (current) {
-            sel.article = current;
-            if (sel.fromSession && current.position) sel.fromSession = requested;
-            else if (!current.position) sel.fromSession = '';
-          }
-        },
-      ],
       ['Папки', '/folders?tree=1', applyFolders],
       ['Фиды', '/feeds', (data) => (feeds = data ?? [])],
       ['Сервисы', '/health', (data) => (health = data)],
     ];
-    if (!cfg || ((manual || failures['Настройки']) && !dirty && !pending['Настройки'])) {
+    if (!cfg || ((view === 'settings' || manual || failures['Настройки']) && !dirty && !pending['Настройки'])) {
       const before = original;
       resources.push([
         'Настройки',
@@ -258,8 +319,8 @@
         },
       ]);
     }
-    await Promise.all(
-      resources.map(async ([name, path, apply]) => {
+    const readerLoad = refreshReader(view !== 'read');
+    await Promise.all([readerLoad, ...resources.map(async ([name, path, apply]) => {
         try {
           const data = await api(path);
           if (id !== refreshId) return;
@@ -269,7 +330,7 @@
           if (id === refreshId) failures[name] = e.message;
         }
       }),
-    );
+    ]);
     if (id !== refreshId) return;
     loading = false;
     if (!Object.keys(failures).length) {
@@ -301,18 +362,29 @@
   });
   onMount(() => {
     load();
-    const visibility = () => (online = !document.hidden);
+    const visibility = () => {
+      online = !document.hidden;
+      if (online) {
+        if (!loading) void load();
+        else if (view === 'read') void refreshReader();
+      } else {
+        readerFlight?.controller.abort();
+      }
+    };
     document.addEventListener('visibilitychange', visibility);
     const fast = setInterval(() => {
       if (online && (busy || failures['Прогресс'])) poll();
     }, 1000);
     const interval = setInterval(() => {
-      if (!loading) load();
+      if (online && !loading) load();
     }, 10000);
+    const liveInterval = setInterval(() => refreshLiveFeed(), 3000);
     return () => {
       clearInterval(interval);
       clearInterval(fast);
+      clearInterval(liveInterval);
       articleRequest?.abort();
+      readerFlight?.controller.abort();
       clearTimeout(flushTimer);
       document.removeEventListener('visibilitychange', visibility);
       clearTimeout(timer);
@@ -322,14 +394,32 @@
   let reader = $state();
   let opening = $state(null);
   let articleRequest;
+  let readCandidate = $state(null);
+  const sentReads = new Map();
+  const engagementTarget = $derived(
+    savedRankingMode === 'fast' && view === 'read' && !menu &&
+    sel?.article.id === readCandidate && sel?.article.user_rating == null ? readCandidate : null,
+  );
+  $effect(() => {
+    const id = engagementTarget;
+    if (id == null) return;
+    const now = Date.now();
+    for (const [seenID, time] of sentReads) if (now - time >= 3600000) sentReads.delete(seenID);
+    if (sentReads.has(id)) return;
+    return trackReading(() => send('POST', '/articles/' + id + '/engagement'), () => {
+      sentReads.set(id, Date.now());
+      void refreshLiveFeed(true);
+    });
+  });
   function closeReader() {
     autoOpened = true;
     articleRequest?.abort();
     articleRequest = null;
-    opening = sel = preview = null;
+    opening = sel = preview = readCandidate = null;
   }
-  async function open(id, fromDashboard = false) {
+  async function open(id, fromDashboard = false, deliberate = true) {
     if (opening === id) return;
+    readCandidate = null;
     articleRequest?.abort();
     const controller = new AbortController();
     articleRequest = controller;
@@ -343,7 +433,9 @@
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]),
       });
       if (controller.signal.aborted) return;
-      sel = { ...data, article: match ?? data.article, fromSession };
+      sel = { ...data, article: { ...match, ...data.article }, fromSession };
+      if (deliberate && savedRankingMode === 'fast' && sel.article.user_rating == null && sel.article.feed_id != null)
+        readCandidate = id;
       preview = null;
       popped = 0;
       if (reader) reader.scrollTop = 0;
@@ -361,7 +453,7 @@
     if (view !== 'read' || autoOpened || sel || opening || !list.length || !matchMedia('(min-width: 1100px)').matches)
       return;
     autoOpened = true;
-    open(list[0].id);
+    open(list[0].id, false, false);
   });
   const openFrom = (id) => {
     autoOpened = true;
@@ -371,6 +463,7 @@
   const rate = (n) =>
     act(async () => {
       const id = sel.article.id;
+      readCandidate = null;
       const adapting = (stats?.cold_weight ?? 1) > 0 || articles.some(a => a.id === id && a.selection_reason === 'cold');
       try {
         await send('POST', '/articles/' + id + '/rating', { rating: n, session: sel.fromSession });
@@ -378,9 +471,8 @@
           sel.article.user_rating = n;
           popped++;
         }
-        // A new cold slate picks up the explicit rating immediately; ordinary
-        // background polling still keeps the order of the existing session.
-        load(adapting);
+        if (savedRankingMode === 'fast') await refreshReader(false, true);
+        else void load(adapting);
       } finally {
         if (sel?.article.id === id) preview = null;
       }
@@ -442,8 +534,6 @@
     closeReader();
     q = '';
     source = id;
-    scoped = [];
-    loadScope();
     view = 'read';
     menu = false;
     autoOpened = false;
@@ -503,44 +593,43 @@
   const breadcrumb = $derived(activeFeed?.folder || activeFolder?.parent?.path);
   const sourceTitle = $derived(activeSmart?.[1] ?? (typeof source === 'number'
     ? (activeFeed ? feedName(activeFeed) : 'Фид') : activeFolder?.label || activePath || 'Без папки'));
-  const count = (s) => articles.filter(smart.find(([id]) => id === s)[2]).length;
+  const count = (s) => stats?.archive_counts?.[s] ??
+    articles.filter(smart.find(([id]) => id === s)[2]).length;
 
-  // Keep the global recommendations and their counters separate from scoped results.
+  // Server-side filtering, search and sort precede the LIMIT.
   let scoped = $state([]);
   let scopeLoading = $state(false);
-  let scopeRequest = 0;
-  async function loadScope() {
-    const id = ++scopeRequest;
-    scopeLoading = !activeSmart;
-    delete failures['Подборка'];
-    if (activeSmart) return;
-    const query = typeof source === 'number' ? 'feed_id=' + source : 'folder=' + encodeURIComponent(source.slice(7));
-    try {
-      const data = await api('/articles?' + query);
-      if (id === scopeRequest) scoped = data ?? [];
-    } catch (e) {
-      if (id === scopeRequest) failures['Подборка'] = e.message;
-    } finally {
-      if (id === scopeRequest) scopeLoading = false;
+  let scopedKey = $state(null);
+  const archiveQuery = $derived.by(() => {
+    const params = new URLSearchParams();
+    if (source !== 'all') {
+      if (typeof source === 'number') params.set('feed_id', String(source));
+      else if (source.startsWith('folder:')) params.set('folder', source.slice(7));
+      else params.set('filter', source);
     }
-  }
-  const byDate = (a, b) => new Date(b.published_at) - new Date(a.published_at);
-  // The API freezes exploration and MMR within a reading session.
-  const sorts = {
-    rank: () => 0,
-    novelty: desc('nn_dist'),
-    date: byDate,
-  };
+    if (q.trim()) params.set('q', q.trim());
+    if (sort !== 'rank') params.set('sort', sort);
+    return params.size ? params.toString() : null;
+  });
+  let previousReaderPath;
+  $effect(() => {
+    const path = readerPath();
+    const reading = view === 'read' && online;
+    const delay = q.trim() ? 160 : 0;
+    if (!reading) return;
+    if (path === previousReaderPath) return;
+    previousReaderPath = path;
+    const timer = setTimeout(() => {
+      if (readerFlight?.path !== path) void refreshReader();
+    }, delay);
+    return () => clearTimeout(timer);
+  });
   const sortNames = [
-    ['rank', 'Ранг', 'по итоговому рейтингу'],
+    ['rank', 'Ранг', 'по рангу'],
     ['novelty', 'Новизна', 'по новизне'],
     ['date', 'Дата', 'по дате публикации'],
   ];
-  const list = $derived(
-    (activeSmart ? articles.filter(activeSmart[2]) : scoped)
-      .filter((a) => a.title.toLowerCase().includes(q.trim().toLowerCase()))
-      .sort(sorts[sort]),
-  );
+  const list = $derived(archiveQuery == null ? articles : scopedKey === archiveQuery ? scoped : []);
   // j / k walk the list like Feedbin, 1–5 rate the open article, Ctrl K jumps to search
 
   function keys(e) {
@@ -737,7 +826,7 @@
           {/if}
           <h1 title={sourceTitle} class="truncate">{sourceTitle}</h1>
           <div class="flex items-center justify-between gap-2">
-            <span class="font-bold text-lg">Посты · {list.length}</span>
+            <span class="font-bold text-lg">Посты · {list.length}{#if savedRankingMode === 'fast' && sort === 'rank' && !q.trim() && (!activeSmart || source === 'all')}<span class="text-xs text-mute font-normal ml-2">Быстрая лента</span>{/if}</span>
 
           </div>
           <label class="input w-full mt-4">
@@ -793,10 +882,10 @@
             </button>
           {:else}
             <div class="px-5 py-6 text-mute">
-              {#if failures[activeSmart ? 'Статьи' : 'Подборка']}Не удалось загрузить статьи. <button class="underline" onclick={() => load()}>
+              {#if failures[archiveQuery == null ? 'Статьи' : 'Подборка']}Не удалось загрузить статьи. <button class="underline" onclick={() => load()}>
                   Повторить
                 </button>
-              {:else if loading || scopeLoading}<span class="loading loading-sm"></span> Загружаем статьи…
+              {:else if loading || scopeLoading || (archiveQuery != null && scopedKey !== archiveQuery)}<span class="loading loading-sm"></span> Загружаем статьи…
               {:else if activeFolder && !activeFolder.members.length && !activeFolder.children.length}
                 <p class="mb-3">Папка пока пуста.</p>
                 <button class="btn" onclick={() => showAddFeed()}>Добавить фид</button>

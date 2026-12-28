@@ -44,11 +44,24 @@
 
 <section class="card">
   <h2 class="card-h"><Icon name="psychology" />Рекомендации</h2>
+  <div class="cell px-5 py-4 flex flex-col gap-2">
+    <label for="ranking-mode" class="font-semibold">Режим ленты</label>
+    <select id="ranking-mode" class="select w-full" {disabled} bind:value={cfg.ranking_mode}>
+      <option value="classic">Классический</option>
+      <option value="fast">Быстрая лента (как в X)</option>
+    </select>
+    <p class="text-sm text-mute m-0">
+      {#if cfg.ranking_mode === 'fast'}
+        Последние оценки влияют сразу, а осознанное чтение даёт слабый сигнал интереса. Свежие статьи поднимаются до построения векторов. Сначала адаптация быстрее, затем плавно стабилизируется.
+      {:else}
+        Стабильный порядок в течение сессии, KNN, MMR и Thompson Sampling.
+      {/if}
+    </p>
+  </div>
   {#each fields as [name, title, min, max, step, hint]}
     <NumberControl {name} {title} {min} {max} {step} {hint} {disabled} bind:value={cfg[name]} />
   {/each}
   <p class="text-sm text-mute border-t border-line p-5">
-    Изменение алгоритмов создаёт новую версию для сравнения метрик. Для обучения используются оценки этой версии.
-    Сохранённые личные оценки остаются в KNN.
+    Настройки классического алгоритма создают новую версию для сравнения метрик. Быстрая лента использует тот же базовый прогноз и свежие личные оценки, но не смешивает своей динамической выдачей статистику классических сессий. Все оценки сохраняются.
   </p>
 </section>
