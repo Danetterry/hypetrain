@@ -21,16 +21,33 @@ type Candidate struct {
 }
 
 var (
-	paramRe  = regexp.MustCompile(`:(\w+)`)
-	targetRe = regexp.MustCompile(`/([^/:]*):(\w+)(\?|\{[^}]*\})?`)
+	paramRe          = regexp.MustCompile(`:(\w+)`)
+	optionalSuffixRe = regexp.MustCompile(`:\w+$`)
+	targetRe         = regexp.MustCompile(`/([^/:]*):(\w+)(\?|\{[^}]*\})?`)
 )
 
 func literal(s string) string { return strings.ReplaceAll(regexp.QuoteMeta(s), `\*`, `.*`) }
 
+// A path parameter may end in "?" (optional), while a separate "?" starts
+// the actual URL query. Keep the optional marker before the end of the
+// pattern, a slash, or an additional query delimiter.
+func splitRadarQuery(src string) (string, string) {
+	for i, c := range src {
+		if c != '?' {
+			continue
+		}
+		if (i+1 == len(src) || src[i+1] == '/' || src[i+1] == '?') && optionalSuffixRe.MatchString(src[:i]) {
+			continue
+		}
+		return src[:i], src[i+1:]
+	}
+	return src, ""
+}
+
 // radarMatch fits a radar source pattern ("/:user/:repo?", "/s/:name", "/*", "/watch?v=:id") to a link's path and query;
 // it returns the captured params, or nil when the link does not fit.
 func radarMatch(src, path string, query url.Values) map[string]string {
-	src, q, _ := strings.Cut(src, "?")
+	src, q := splitRadarQuery(src)
 	if s, err := url.PathUnescape(src); err == nil {
 		src = s
 	}
@@ -168,11 +185,13 @@ func resolve(rules map[string]map[string]json.RawMessage, link string) []Candida
 					if p == nil {
 						continue
 					}
-					if route, ok := fillTarget(target, p); ok && !seen[route] {
-						seen[route] = true
-						out = append(out, Candidate{name, r.Title, route})
+					if route, ok := fillTarget(target, p); ok {
+						if !seen[route] {
+							seen[route] = true
+							out = append(out, Candidate{name, r.Title, route})
+						}
+						break
 					}
-					break
 				}
 			}
 		}

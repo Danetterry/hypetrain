@@ -44,7 +44,7 @@ func hubCatalog(w http.ResponseWriter, r *http.Request, hub string) {
 		} `json:"routes"`
 	}
 	const maxCatalog = 16 << 20
-	data, _, _, err := downloadLimited(ctx, client, strings.TrimRight(hub, "/")+"/api/namespace", maxCatalog+1)
+	data, _, _, err := downloadLimited(ctx, internalAdapterClient(client), strings.TrimRight(hub, "/")+"/api/namespace", maxCatalog+1)
 	if err != nil || len(data) > maxCatalog || json.Unmarshal(data, &catalog) != nil || len(catalog) == 0 {
 		resultErr = err
 		if err == nil {
@@ -61,7 +61,7 @@ func bridgeCatalog(w http.ResponseWriter, r *http.Request) {
 	defer func() { feedJournal.record("catalog", &Source{Kind: "bridge"}, "", 0, resultErr, false) }()
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	data, _, _, err := downloadSource(ctx, client, bridgeBase()+"/?action=list")
+	data, _, _, err := downloadSource(ctx, internalAdapterClient(client), bridgeBase()+"/?action=list")
 	var list struct {
 		Bridges map[string]json.RawMessage `json:"bridges"`
 	}

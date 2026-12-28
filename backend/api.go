@@ -91,13 +91,13 @@ func ping(ctx context.Context, url string) error {
 	if err != nil {
 		return err
 	}
-	resp, err := client.Do(req)
+	resp, err := internalAdapterClient(client).Do(req)
 	if err != nil {
 		return err
 	}
 	resp.Body.Close()
-	if resp.StatusCode >= 500 {
-		return errors.New(resp.Status)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return &sourceHTTPError{status: resp.StatusCode}
 	}
 	return nil
 }
@@ -347,7 +347,9 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 	mux.HandleFunc("GET /api/hub-routes", func(w http.ResponseWriter, r *http.Request) {
 		cfg, err := loadConfig(r.Context(), db)
 		if err != nil {
-			reply(w, nil, err)
+			failure := problem("internal", "Не удалось загрузить настройки RSSHub.", err)
+			feedJournal.record("catalog", &Source{Kind: "hub"}, "", 0, failure, false)
+			http.Error(w, safeSourceMessage(failure), http.StatusInternalServerError)
 			return
 		}
 		hubCatalog(w, r, cfg.RSSHubURL)
@@ -583,8 +585,8 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 			h["models"] = names
 			h["model_ready"] = slices.Contains(names, cfg.EmbedModel) || slices.Contains(names, cfg.EmbedModel+":latest")
 		}
-		if err := ping(ctx, cfg.RSSHubURL); err != nil {
-			h["rsshub"] = err.Error()
+		if err := ping(ctx, strings.TrimRight(cfg.RSSHubURL, "/")+"/healthz"); err != nil {
+			h["rsshub"] = safeSourceMessage(err)
 		}
 		h["feed_proxy"] = currentProxy().status()
 		reply(w, h, nil)

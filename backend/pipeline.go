@@ -297,23 +297,54 @@ func (p *Pipeline) storeFeed(ctx context.Context, feedID int, source *Source, it
 				return n, err
 			}
 		}
-		var id int64
-		err := p.db.QueryRow(ctx, `INSERT INTO articles (feed_id, guid, url, title, author, published_at, text_len)
-			VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (guid) DO NOTHING RETURNING id`,
-			feedID, guid, it.URL, cmp.Or(it.Title, truncate(text, 90)), it.Author(), it.Published(), len(text)).Scan(&id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			continue // already stored
-		}
+		created, err := p.storeArticle(ctx, feedID, guid, text, it, raw)
 		if err != nil {
 			return n, err
 		}
-		if err := p.st.Put(ctx, guid, raw); err != nil {
-			p.db.Exec(ctx, `DELETE FROM articles WHERE id = $1`, id) // keep db and object store consistent
-			return n, err
+		if created {
+			n++
 		}
-		n++
 	}
 	return n, partial
+}
+
+// Publish the database row only after the object is written. Otherwise readers
+// and embeddings can see a missing object, and compensation with a canceled
+// request context cannot delete the failed row. The short per-article
+// transaction also reserves the unique GUID so concurrent runs don't race.
+func (p *Pipeline) storeArticle(ctx context.Context, feedID int, guid, text string, it Item, raw []byte) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	tx, err := p.db.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() {
+		// Rollback must still run if object storage exhausted the context.
+		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		_ = tx.Rollback(cleanup)
+	}()
+	var id int64
+	err = tx.QueryRow(ctx, `INSERT INTO articles (feed_id, guid, url, title, author, published_at, text_len)
+		VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (guid) DO NOTHING RETURNING id`,
+		feedID, guid, it.URL, cmp.Or(it.Title, truncate(text, 90)), it.Author(), it.Published(), len(text)).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err = p.st.Put(ctx, guid, raw); err != nil {
+		return false, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		// The object might exist; a later retry writes the same content key.
+		// Don't delete it here: a lost COMMIT response may hide a successful
+		// database commit.
+		return false, err
+	}
+	return true, nil
 }
 
 func (p *Pipeline) embedNew(ctx context.Context, cfg Config) (int, error) {

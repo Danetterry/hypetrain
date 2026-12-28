@@ -28,22 +28,34 @@ func redditCredentials() (redditAPIConfig, error) {
 // A separate, direct client only contacts the two official HTTPS endpoints.
 // The access token and secret must never reach a redirect or a public proxy.
 type redditAPIState struct {
-	mu      sync.Mutex
-	token   string
-	expires time.Time
-	resume  time.Time
+	gateOnce   sync.Once
+	gate       chan struct{}
+	token      string
+	expires    time.Time
+	resume     time.Time
+	authResume time.Time
 }
 
 var officialReddit redditAPIState
 
 func (state *redditAPIState) fetch(ctx context.Context, cfg redditAPIConfig, c *http.Client, sub string, limit int) (sourceResult, error) {
-	state.mu.Lock()
-	defer state.mu.Unlock()
+	// Serialize the shared token and rate-limit state, but don't let a queued
+	// request hold a canceled/deadlined preview open behind a slow request.
+	state.gateOnce.Do(func() { state.gate = make(chan struct{}, 1) })
+	select {
+	case state.gate <- struct{}{}:
+		defer func() { <-state.gate }()
+	case <-ctx.Done():
+		return sourceResult{}, ctx.Err()
+	}
 	if ctx.Err() != nil {
 		return sourceResult{}, ctx.Err()
 	}
 	if time.Now().Before(state.resume) {
 		return sourceResult{}, problem("rate_limit", fmt.Sprintf("Reddit API: запросы приостановлены до %s", state.resume.UTC().Format(time.RFC3339)), nil)
+	}
+	if time.Now().Before(state.authResume) {
+		return sourceResult{}, problem("auth", "Reddit API: авторизация отклонена. Проверьте настройки приложения.", nil)
 	}
 	local := *c
 	local.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -63,9 +75,7 @@ func (state *redditAPIState) fetch(ctx context.Context, cfg redditAPIConfig, c *
 			if resp.StatusCode == http.StatusUnauthorized || tokenRequest && resp.StatusCode == http.StatusForbidden {
 				state.token = ""
 				state.expires = time.Time{}
-				if until := time.Now().Add(time.Minute); until.After(state.resume) {
-					state.resume = until
-				}
+				state.authResume = time.Now().Add(time.Minute)
 			}
 			category := ""
 			if !tokenRequest && resp.StatusCode == http.StatusForbidden && time.Now().Before(state.resume) {
@@ -75,8 +85,11 @@ func (state *redditAPIState) fetch(ctx context.Context, cfg redditAPIConfig, c *
 		}
 		state.limit(resp)
 		data, err := io.ReadAll(io.LimitReader(resp.Body, (6<<20)+1))
-		if err != nil || len(data) > 6<<20 {
-			return nil, errors.New("Reddit API: некорректный ответ")
+		if err != nil {
+			return nil, problem("", "Reddit API: не удалось прочитать ответ", err)
+		}
+		if len(data) > 6<<20 {
+			return nil, problem("parse", "Reddit API: ответ превышает допустимый размер", nil)
 		}
 		return data, nil
 	}
