@@ -50,15 +50,16 @@ var orders = map[string]string{
 }
 
 type Feed struct {
-	ID          int        `json:"id"`
-	Route       string     `json:"route"`
-	Title       string     `json:"title"`
-	LastFetched *time.Time `json:"last_fetched"`
-	LastError   string     `json:"last_error"`
-	Articles    int        `json:"articles"`
-	Source      *Source    `json:"source"`
-	Folder      string     `json:"folder"`
-	IconURL     string     `json:"icon_url,omitempty"`
+	ID            int        `json:"id"`
+	Route         string     `json:"route"`
+	Title         string     `json:"title"`
+	LastFetched   *time.Time `json:"last_fetched"`
+	LastError     string     `json:"last_error"`
+	LastErrorCode string     `json:"last_error_code,omitempty"`
+	Articles      int        `json:"articles"`
+	Source        *Source    `json:"source"`
+	Folder        string     `json:"folder"`
+	IconURL       string     `json:"icon_url,omitempty"`
 }
 
 type Run struct {
@@ -312,7 +313,7 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 	mux.HandleFunc("DELETE /api/folders", changeFolder)
 
 	mux.HandleFunc("GET /api/feeds", func(w http.ResponseWriter, r *http.Request) {
-		rows, _ := db.Query(r.Context(), `SELECT id, route, title, last_fetched, last_error,
+		rows, _ := db.Query(r.Context(), `SELECT id, route, title, last_fetched, last_error, last_error_code,
 			(SELECT count(*) FROM articles WHERE feed_id = feeds.id)::int, source, folder,
 			CASE WHEN icon IS NULL THEN '' ELSE '/api/feeds/' || id || '/icon?v=' || extract(epoch FROM icon_checked_at) END
 			FROM feeds ORDER BY id`)
@@ -404,7 +405,7 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 			}
 			feedID = int(id)
 			var tag pgconn.CommandTag
-			tag, err = db.Exec(r.Context(), `UPDATE feeds SET route=$1,title=$2,source=$3,last_error='',last_fetched=NULL,folder=coalesce($5,folder),
+			tag, err = db.Exec(r.Context(), `UPDATE feeds SET route=$1,title=$2,source=$3,last_error='',last_error_code='',last_fetched=NULL,folder=coalesce($5,folder),
 				icon=CASE WHEN route=$1 THEN icon END,icon_checked_at=CASE WHEN route=$1 THEN icon_checked_at END WHERE id=$4`, body.Route, title, body.Source, id, body.Folder)
 			if err == nil && tag.RowsAffected() == 0 {
 				resultErr = problem("invalid", "Фид не найден", nil)
@@ -468,15 +469,12 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 	// shortcut: the ~1 MB rule set is fetched on every lookup; cache it if lookups get frequent
 	mux.HandleFunc("GET /api/resolve", func(w http.ResponseWriter, r *http.Request) {
 		cfg, err := loadConfig(r.Context(), db)
-		var rules map[string]map[string]json.RawMessage
-		if err == nil {
-			err = doJSON(r.Context(), client, "GET", cfg.RSSHubURL+"/api/radar/rules", nil, &rules)
-		}
 		if err != nil {
-			reply(w, nil, err)
+			feedJournal.record("resolve", &Source{Kind: "hub"}, "", 0, err, false)
+			http.Error(w, "Не удалось загрузить настройки поиска RSSHub.", http.StatusInternalServerError)
 			return
 		}
-		reply(w, resolve(rules, r.URL.Query().Get("url")), nil)
+		resolveSource(w, r, cfg.RSSHubURL)
 	})
 
 	// shortcut: deleting a feed leaves its objects in MinIO; add a sweep if storage matters

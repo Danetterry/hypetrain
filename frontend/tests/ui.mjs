@@ -134,7 +134,7 @@ await page.route('**/api/**', async (r) => {
     return r.fulfill({ json: feedProxy });
   }
   if (key === 'run' && r.request().method() === 'POST') {
-    for (const feed of feeds) delete feed.last_error;
+    for (const feed of feeds) { delete feed.last_error; delete feed.last_error_code; }
     return r.fulfill({ status: 202 });
   }
   if (key === 'version') return r.fulfill({ json: { version: buildVersion } });
@@ -579,9 +579,11 @@ try {
   failStats = false;
   await btn('Проверить снова').click();
   await page.locator('[role=alert]').waitFor({ state: 'hidden' });
-  for (const feed of feeds.slice(0, 2))
-    feed.last_error =
-      'Storage backend has reached its minimum free drive threshold. Please delete a few objects to proceed.';
+  // Current API contract; the UI must not depend on the English MinIO body.
+  for (const feed of feeds.slice(0, 2)) {
+    feed.last_error_code = 'storage_full';
+    feed.last_error = 'Место закончилось';
+  }
   await page.reload();
   const storageAlert = page.getByRole('alert');
   await storageAlert.getByText(/В MinIO не хватает места/).waitFor();

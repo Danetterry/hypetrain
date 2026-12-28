@@ -169,23 +169,24 @@ func (p *Pipeline) fetchAll(ctx context.Context, cfg Config) (total int) {
 		if err == nil && len(result.Items) == 0 {
 			err = problem("empty", "Источник не вернул публикаций.", nil)
 		}
-		refresh := f.RefreshIcon && err == nil
+		// A Reddit API source must never discover icons from a post's public URL.
+		refresh := f.RefreshIcon && err == nil && (f.Source == nil || f.Source.Kind != "reddit")
 		if err == nil {
 			var n int
 			n, err = p.storeFeed(ctx, f.ID, f.Source, result.Items, raw)
 			total += n
 		}
-		msg := ""
+		msg, code := "", ""
 		if err != nil {
-			msg = safeSourceMessage(err)
+			msg, code = safeSourceMessage(err), diagnoseSource(err).category
 		}
 		feedJournal.record("refresh", f.Source, f.Route, f.ID, err, result.Warning != "")
 		// Don't overwrite concurrent edits or discard a cached icon on a temporary failure.
 		title := result.Title
 		update := func(icon []byte) {
-			_, err := p.db.Exec(ctx, `UPDATE feeds SET last_fetched = now(), last_error = $2, title = coalesce(nullif($3, ''), title),
+			_, err := p.db.Exec(ctx, `UPDATE feeds SET last_fetched = now(), last_error = $2, last_error_code = $7, title = coalesce(nullif($3, ''), title),
 				icon = coalesce($5, icon), icon_checked_at = CASE WHEN $6 THEN now() ELSE icon_checked_at END
-				WHERE id = $1 AND xmin::text=$4`, f.ID, msg, title, f.Revision, icon, refresh)
+				WHERE id = $1 AND xmin::text=$4`, f.ID, msg, title, f.Revision, icon, refresh, code)
 			if err != nil {
 				p.jobError.Store(err.Error())
 			}

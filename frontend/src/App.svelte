@@ -279,7 +279,8 @@
       if (manual) notify('Данные обновлены');
     }
   }
-  const storageFull = (f) => f.last_error?.includes('Storage backend has reached its minimum free drive threshold');
+  const storageFull = (f) => f.last_error_code === 'storage_full' ||
+    (!f.last_error_code && f.last_error?.startsWith('Storage backend has reached its minimum free drive threshold'));
   const blockedFeeds = $derived(feeds.filter(storageFull).map(feedName));
   const problems = $derived(
     [

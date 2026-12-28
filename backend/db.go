@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS feeds (
 );
 
 ALTER TABLE feeds ADD COLUMN IF NOT EXISTS source jsonb;
+ALTER TABLE feeds ADD COLUMN IF NOT EXISTS last_error_code text NOT NULL DEFAULT '';
 ALTER TABLE feeds ADD COLUMN IF NOT EXISTS icon bytea, ADD COLUMN IF NOT EXISTS icon_checked_at timestamptz;
 ALTER TABLE feeds ADD COLUMN IF NOT EXISTS folder text NOT NULL DEFAULT '';
 

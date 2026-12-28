@@ -9,6 +9,26 @@ import (
 	"time"
 )
 
+// Unlike generic model RPCs, radar errors are visible in the browser. Bound
+// and classify the response; neither the configured URL nor the body is public.
+func resolveSource(w http.ResponseWriter, r *http.Request, hub string) {
+	source := &Source{Kind: "hub"}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	const limit = 16 << 20
+	data, _, _, err := downloadLimited(ctx, internalAdapterClient(client), strings.TrimRight(hub, "/")+"/api/radar/rules", limit+1)
+	var rules map[string]map[string]json.RawMessage
+	if err == nil && (len(data) > limit || json.Unmarshal(data, &rules) != nil || rules == nil) {
+		err = problem("parse", "RSSHub не вернул корректные правила поиска маршрутов.", nil)
+	}
+	feedJournal.record("resolve", source, "", 0, err, false)
+	if err != nil {
+		http.Error(w, safeSourceMessage(err), http.StatusBadGateway)
+		return
+	}
+	reply(w, resolve(rules, r.URL.Query().Get("url")), nil)
+}
+
 // Keep route templates and examples, not the full RSSHub documentation.
 func hubCatalog(w http.ResponseWriter, r *http.Request, hub string) {
 	var resultErr error

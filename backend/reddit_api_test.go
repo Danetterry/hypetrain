@@ -156,13 +156,12 @@ func TestOfficialRedditFeedMigration(t *testing.T) {
 	}
 }
 
-func TestRSSHubPreviewReservesRetryTime(t *testing.T) {
+func TestRSSHubRetryEarlyTimeout(t *testing.T) {
 	calls := 0
 	c := &http.Client{Transport: archiveTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
 		if calls == 1 {
-			<-r.Context().Done()
-			return nil, r.Context().Err()
+			return nil, context.DeadlineExceeded // upstream failed before the overall deadline
 		}
 		return fixtureResponse(r, 200, twitterFixture), nil
 	})}

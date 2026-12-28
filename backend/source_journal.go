@@ -34,6 +34,8 @@ func invalidSource(err error) error {
 	return problem("invalid", "Проверьте параметры источника, адрес и выбранное подключение.", err)
 }
 
+const storageFullMessage = "В MinIO не хватает места для новых статей."
+
 type sourceDiagnosis struct {
 	category string
 	status   int
@@ -94,6 +96,8 @@ func diagnoseSource(err error) sourceDiagnosis {
 	}
 	d := sourceDiagnosis{category: kind, status: status}
 	switch kind {
+	case "storage_full":
+		d.message, d.action = storageFullMessage, "Освободите место и повторите обработку."
 	case "dns":
 		d.message, d.action = "Не удалось разрешить имя источника или контейнера.", "Проверьте DNS и состояние выбранного адаптера в Docker Compose."
 	case "connect":
@@ -210,7 +214,7 @@ func safeSourceIdentity(s *Source, legacyRoute string) (string, string) {
 }
 func (j *sourceJournal) record(operation string, s *Source, legacyRoute string, feedID int, err error, warning bool) {
 	switch operation {
-	case "preview", "add", "refresh", "catalog":
+	case "preview", "add", "refresh", "catalog", "resolve":
 	default:
 		return
 	}

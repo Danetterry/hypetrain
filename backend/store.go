@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
+	"errors"
 	"io"
 
 	"github.com/minio/minio-go/v7"
@@ -43,6 +44,11 @@ func objectKey(guid string) string {
 func (s *Store) Put(ctx context.Context, guid string, raw []byte) error {
 	_, err := s.c.PutObject(ctx, s.bucket, objectKey(guid), bytes.NewReader(raw), int64(len(raw)),
 		minio.PutObjectOptions{ContentType: "application/json"})
+	// Classify only the object store's typed S3 failure, never upstream prose.
+	var storage minio.ErrorResponse
+	if errors.As(err, &storage) && storage.Code == "XMinioStorageFull" {
+		return &sourceProblem{category: "storage_full", message: storageFullMessage, status: storage.StatusCode, cause: err}
+	}
 	if err == nil {
 		s.reader.invalidate(objectKey(guid))
 	}

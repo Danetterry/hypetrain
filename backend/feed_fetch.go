@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -20,29 +21,30 @@ type feedPayload struct {
 	bridge sourceResult
 }
 
+// Internal adapter requests must not follow a redirect to a public site,
+// which would bypass the selected transport.
+func internalAdapterClient(c *http.Client) *http.Client {
+	local := *c
+	local.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		first := via[0].URL
+		if len(via) >= 5 || first.Scheme != req.URL.Scheme || first.Host != req.URL.Host {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}
+	return &local
+}
+
 // Only primary GETs are retried. Enrichment, icons and the Reddit archive
 // have independent budgets. Never change the requested route on a retry.
 func (s Source) fetchFeed(ctx context.Context, c *http.Client, address string) (feedPayload, error) {
 	if s.Kind == "hub" || s.Kind == "bridge" {
-		// The internal adapter client must not follow a redirect to the public
-		// site directly (which would also lose the selected transport).
-		local := *c
-		local.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-			first := via[0].URL
-			if len(via) >= 5 || first.Scheme != req.URL.Scheme || first.Host != req.URL.Host {
-				return http.ErrUseLastResponse
-			}
-			return nil
-		}
-		c = &local
+		c = internalAdapterClient(c)
 	}
 	for attempt := 0; ; attempt++ {
-		timeout := 30 * time.Second
-		if deadline, ok := ctx.Deadline(); s.Kind == "hub" && attempt == 0 && ok && time.Until(deadline) < 25*time.Second {
-			// Leave room for one recovery attempt during a short preview.
-			timeout = min(timeout, time.Until(deadline)/2)
-		}
-		attemptCtx, cancel := context.WithTimeout(ctx, timeout)
+		// A healthy but slow response must be allowed the entire caller budget.
+		// Retry only if the first attempt actually fails with time remaining.
+		attemptCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		data, base, mime, err := downloadSource(attemptCtx, c, address)
 		cancel()
 		payload := feedPayload{data: data, base: base, mime: mime}
@@ -162,6 +164,10 @@ func (s Source) feedError(address string, err error) error {
 	return err
 }
 
+// Only match an explicit upstream HTTP diagnostic, not an arbitrary number
+// in a URL, account ID or article. Common adapter bodies are JSON or text.
+var hubStatus = regexp.MustCompile(`(?i)(?:"(?:status|status_?code)"\s*:\s*"?|\b(?:http(?:/[12](?:\.\d+)?)?|status(?:[ _-]*code)?|request failed with code)[ :=]+)(401|403|429)\b`)
+
 // Only classify known error text; never expose the body, URL, stack or token.
 func hubFailureKind(body []byte) string {
 	detail := strings.ToLower(string(body))
@@ -173,6 +179,16 @@ func hubFailureKind(body []byte) string {
 	}
 	if strings.Contains(detail, "403 forbidden") {
 		return "access"
+	}
+	if m := hubStatus.FindStringSubmatch(detail); len(m) != 0 {
+		switch m[1] {
+		case "401":
+			return "credentials"
+		case "403":
+			return "access"
+		case "429":
+			return "limited"
+		}
 	}
 	return ""
 }

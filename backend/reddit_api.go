@@ -47,7 +47,7 @@ func (state *redditAPIState) fetch(ctx context.Context, cfg redditAPIConfig, c *
 	}
 	local := *c
 	local.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	do := func(r *http.Request) ([]byte, error) {
+	do := func(r *http.Request, tokenRequest bool) ([]byte, error) {
 		r.Header.Set("User-Agent", cfg.agent)
 		r.Header.Set("Accept", "application/json")
 		resp, err := local.Do(r)
@@ -57,14 +57,21 @@ func (state *redditAPIState) fetch(ctx context.Context, cfg redditAPIConfig, c *
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
 			state.limit(resp)
-			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			// A listing-level 403 may be limited to one private subreddit.
+			// Honor explicit Retry-After / rate-limit headers via limit(), but
+			// keep the valid app token and do not throttle unrelated listings.
+			if resp.StatusCode == http.StatusUnauthorized || tokenRequest && resp.StatusCode == http.StatusForbidden {
 				state.token = ""
 				state.expires = time.Time{}
 				if until := time.Now().Add(time.Minute); until.After(state.resume) {
 					state.resume = until
 				}
 			}
-			return nil, problem("", fmt.Sprintf("Reddit API: HTTP %d, проверьте доступ и лимиты", resp.StatusCode), &sourceHTTPError{status: resp.StatusCode, retryAfter: resp.Header.Get("Retry-After")})
+			category := ""
+			if !tokenRequest && resp.StatusCode == http.StatusForbidden && time.Now().Before(state.resume) {
+				category = "rate_limit"
+			}
+			return nil, problem(category, fmt.Sprintf("Reddit API: HTTP %d, проверьте доступ и лимиты", resp.StatusCode), &sourceHTTPError{status: resp.StatusCode, retryAfter: resp.Header.Get("Retry-After")})
 		}
 		state.limit(resp)
 		data, err := io.ReadAll(io.LimitReader(resp.Body, (6<<20)+1))
@@ -80,7 +87,7 @@ func (state *redditAPIState) fetch(ctx context.Context, cfg redditAPIConfig, c *
 		}
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		r.SetBasicAuth(cfg.id, cfg.secret)
-		data, err := do(r)
+		data, err := do(r, true)
 		if err != nil {
 			return sourceResult{}, err
 		}
@@ -95,7 +102,7 @@ func (state *redditAPIState) fetch(ctx context.Context, cfg redditAPIConfig, c *
 		state.token = token.Access
 		state.expires = time.Now().Add(time.Duration(min(token.Expires, 86400)) * time.Second)
 		if time.Now().Before(state.resume) {
-			return sourceResult{}, errors.New("Reddit API: достигнут лимит, повторите позже")
+			return sourceResult{}, problem("rate_limit", "Reddit API: достигнут лимит, повторите позже", nil)
 		}
 	}
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://oauth.reddit.com/r/"+url.PathEscape(sub)+"/new?raw_json=1&limit="+strconv.Itoa(min(100, max(1, limit))), nil)
@@ -103,7 +110,7 @@ func (state *redditAPIState) fetch(ctx context.Context, cfg redditAPIConfig, c *
 		return sourceResult{}, err
 	}
 	r.Header.Set("Authorization", "Bearer "+state.token)
-	data, err := do(r)
+	data, err := do(r, false)
 	if err != nil {
 		return sourceResult{}, err
 	}

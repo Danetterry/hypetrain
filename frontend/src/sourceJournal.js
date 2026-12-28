@@ -1,5 +1,5 @@
 export const operations = {
-  preview: 'Предпросмотр', add: 'Добавление / сохранение', refresh: 'Обновление фида', catalog: 'Каталог адаптеров',
+  preview: 'Предпросмотр', add: 'Добавление / сохранение', refresh: 'Обновление фида', catalog: 'Каталог адаптеров', resolve: 'Поиск маршрутов RSSHub',
 };
 export const sources = {
   'rsshub/twitter': 'RSSHub / X (Twitter)', rsshub: 'RSSHub', 'rss-bridge/reddit': 'RSS-Bridge / Reddit',
@@ -13,7 +13,7 @@ export const transports = {
 export const categories = {
   dns: 'DNS', connect: 'Соединение', timeout: 'Тайм-аут', http: 'HTTP',
   auth: 'Авторизация / доступ', rate_limit: 'Лимит запросов', parse: 'Разбор ответа',
-  empty: 'Нет публикаций', invalid: 'Параметры источника', internal: 'Внутренняя ошибка',
+  empty: 'Нет публикаций', invalid: 'Параметры источника', storage_full: 'Хранилище заполнено', internal: 'Внутренняя ошибка',
 };
 
 const known = (values, input, fallback) => Object.hasOwn(values, input) ? input : fallback;
