@@ -38,9 +38,10 @@ type Article struct {
 	RidgeUsed   bool      `json:"ridge_used"`
 }
 
-const articleSelect = `SELECT a.id, a.guid, a.title, a.url, a.author, a.feed_id, coalesce(nullif(f.title, ''), f.route, 'Архив'),
-	a.published_at, a.knn_score, a.final_score, a.nn_dist, a.is_outlier, a.user_rating, a.embedding IS NOT NULL,a.confidence,coalesce(a.base_score,3),a.ridge_used
-	FROM articles a LEFT JOIN feeds f ON f.id = a.feed_id `
+const articleColumns = `a.id, a.guid, a.title, a.url, a.author, a.feed_id, coalesce(nullif(f.title, ''), f.route, 'Архив'),
+	a.published_at, a.knn_score, a.final_score, a.nn_dist, a.is_outlier, a.user_rating, a.embedding IS NOT NULL,a.confidence,coalesce(a.base_score,3),a.ridge_used`
+const articleFrom = ` FROM articles a LEFT JOIN feeds f ON f.id = a.feed_id `
+const articleSelect = "SELECT " + articleColumns + articleFrom
 
 // Novelty is a separate sort, never an unconditional boost.
 var orders = map[string]string{
@@ -134,6 +135,8 @@ func validFolder(w http.ResponseWriter, folder *string) bool {
 
 func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 	mux := http.NewServeMux()
+	var liveSessions fastSessions
+	var liveArchive fastArchiveCache
 	mux.HandleFunc("GET /api/source-journal", sourceJournalHandler)
 	mux.HandleFunc("GET /api/version", versionHandler)
 	mediaRoute := func(ctx context.Context, feedID int) (*http.Client, error) {
@@ -147,6 +150,7 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 	}
 	mux.Handle("GET /api/media", newMediaCache(env("MEDIA_CACHE_DIR", "media-cache"), mediaRoute))
 	mux.HandleFunc("POST /api/impressions", impressions(db))
+	mux.HandleFunc("POST /api/fast-engagement", fastObservationsHandler(db))
 	mux.HandleFunc("GET /api/progress", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, p.status(), nil)
 	})
@@ -198,7 +202,13 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 		if cfg.RankingMode == "fast" {
 			// Archive operations must select before LIMIT, not from a recommendation slate.
 			if rankSort && filter == "" && qs.Get("q") == "" {
-				list, err := fastRank(r.Context(), db, "", folder, feedID)
+				now := time.Now()
+				key := archiveKey(session, folder, feedID)
+				cached, generation := liveArchive.lookup(key, now)
+				list, ids, err := fastRankWithArchive(r.Context(), db, "", folder, feedID, liveSessions.cutoff(session, now), cached)
+				if err == nil && cached == nil {
+					liveArchive.store(key, now, ids, generation)
+				}
 				reply(w, list, err)
 				return
 			}
@@ -277,7 +287,25 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 		if !ok {
 			return
 		}
-		if err := recordReading(r.Context(), db, id); err != nil {
+		var err error
+		if r.ContentLength == 0 {
+			err = recordReading(r.Context(), db, id) // old clients
+		} else {
+			var body struct {
+				Stage    string `json:"stage"`
+				Fraction int16  `json:"fraction"`
+			}
+			if !decodeFastJSON(w, r, &body) {
+				return
+			}
+			e := fastObservation{ID: id, Stage: body.Stage, Fraction: body.Fraction}
+			if !validObservation(e) || fastStages[e.Stage] < 3 {
+				http.Error(w, "invalid reading observation", 400)
+				return
+			}
+			err = recordFastObservations(r.Context(), db, []fastObservation{e})
+		}
+		if err != nil {
 			reply(w, nil, err)
 			return
 		}
@@ -305,6 +333,7 @@ func routes(db *pgxpool.Pool, st *Store, p *Pipeline) http.Handler {
 			reply(w, nil, err)
 			return
 		}
+		liveArchive.invalidate()
 		p.Rescore(context.Background())
 		w.WriteHeader(http.StatusNoContent)
 	})

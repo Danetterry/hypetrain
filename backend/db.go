@@ -93,6 +93,8 @@ CREATE INDEX IF NOT EXISTS articles_live_effective_recent_idx ON articles ((coal
 CREATE INDEX IF NOT EXISTS articles_live_feedback_idx ON articles (rated_at DESC,id DESC) WHERE user_rating IS NOT NULL AND feed_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS articles_live_engaged_idx ON articles (last_engaged_at DESC,id DESC) WHERE user_rating IS NULL AND feed_id IS NOT NULL;
 
+` + fastEngagementSchema + `
+
 
 CREATE TABLE IF NOT EXISTS runs (
 	id          serial PRIMARY KEY,

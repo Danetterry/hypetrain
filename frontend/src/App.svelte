@@ -2,6 +2,7 @@
   import { fmt, date, ago, feedName } from './format.js';
   import { api, send } from './api.js';
   import { trackReading } from './reading-engagement.js';
+  import { observationQueue, visiblePosts } from './fast-observations.js';
   import ProxyStatus from './ProxyStatus.svelte';
   import Progress from './Progress.svelte';
   import NumberControl from './NumberControl.svelte';
@@ -15,7 +16,7 @@
   import Reader from './Reader.svelte';
   import Icon from './Icon.svelte';
 
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { fly } from 'svelte/transition';
   import { flip } from 'svelte/animate';
   import { Spring, prefersReducedMotion } from 'svelte/motion';
@@ -125,6 +126,28 @@
   let slate = $state('');
   const tracking = $derived(savedRankingMode !== 'fast' && view === 'read' && sort === 'rank' && source === 'all' && !q.trim() && !menu);
   const reasons = { rank: 'По интересам', diversity: 'Разнообразие', control: 'Контроль', thompson: 'Исследование', cold: 'Адаптация' };
+  const fastReasons = { rated_interest: 'По вашим оценкам', rated: 'Ваша оценка', explicit_low: 'Низкая оценка',
+    fresh: 'Свежее', archive: 'Из непрочитанного архива', new_source: 'Мало показов источника',
+    diversity: 'Разнообразие', baseline: 'По прогнозу' };
+  function fastDetails(r) {
+    const f = (x) => Number(x || 0).toFixed(2);
+    return 'Оценки похожих статей: ' + f(r.rating) + ' · База: ' + f(r.baseline) +
+      ' · Свежесть: ' + f(r.freshness) + ' · Без оценки: ' + f(r.unrated) +
+      ' · Повтор: −' + f(r.repeat_cost) + ' · Источник: −' + f(r.source_cost) +
+      ' · Разнообразие: −' + f(r.diversity_cost) + ' · Приоритет: ' + f(r.priority);
+  }
+  const fastViewTracking = $derived(savedRankingMode === 'fast' && view === 'read' && archiveQuery == null && !menu && online);
+  const fastObservations = observationQueue(body => send('POST', '/fast-engagement', body),
+    () => savedRankingMode === 'fast');
+  const fastVisible = visiblePosts(id => { if (fastViewTracking) fastObservations.enqueue(id, 'seen'); });
+  function watchFast(node, id) { return fastVisible.watch(node, id); }
+  // A bounded delivered prefix, independently of actual viewability. New
+  // deliveries alone affect neither ratings nor repeat suppression.
+  function trackDelivered() {
+    if (!fastViewTracking || !document.hasFocus()) return;
+    for (const item of articles.slice(0, 30)) fastObservations.enqueue(item.id, 'served');
+  }
+  $effect(trackDelivered);
   const seen = new Set();
   const visible = new Set();
   let flushTimer;
@@ -207,6 +230,8 @@
   function setRankingMode(mode) {
     if (!['classic', 'fast'].includes(mode) || savedRankingMode === mode) return;
     savedRankingMode = mode;
+    fastObservations.reset();
+    sentReads.clear();
     readCandidate = null;
     if (sel) sel.fromSession = '';
     if (cfg && !dirty) {
@@ -262,12 +287,23 @@
         });
         if (controller.signal.aborted || readerFlight !== request || path !== readerPath(forceGlobal)) return;
         setRankingMode(mode);
+        const anchor = savedRankingMode === 'fast' && scroller?.scrollTop > 2
+          ? [...scroller.querySelectorAll('[data-post-id]')].find(n => n.getBoundingClientRect().bottom > scroller.getBoundingClientRect().top)
+          : null;
+        const anchorID = anchor?.dataset.postId;
+        const offset = anchor && anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
         if (query == null) applyArticles(data, key);
         else {
           scopedKey = query;
           scoped = data ?? [];
           const current = scoped.find(a => a.id === sel?.article.id);
           if (current) sel.article = current;
+        }
+        if (anchorID && readerFlight === request) {
+          await tick();
+          const node = scroller?.querySelector('[data-post-id="' + anchorID + '"]');
+          if (node && readerFlight === request && path === readerPath(forceGlobal))
+            scroller.scrollTop += node.getBoundingClientRect().top - scroller.getBoundingClientRect().top - offset;
         }
         delete failures[failure];
       } catch (e) {
@@ -372,6 +408,7 @@
       }
     };
     document.addEventListener('visibilitychange', visibility);
+    window.addEventListener('focus', trackDelivered);
     const fast = setInterval(() => {
       if (online && (busy || failures['Прогресс'])) poll();
     }, 1000);
@@ -387,6 +424,8 @@
       readerFlight?.controller.abort();
       clearTimeout(flushTimer);
       document.removeEventListener('visibilitychange', visibility);
+      window.removeEventListener('focus', trackDelivered);
+      fastVisible.dispose(); fastObservations.dispose();
       clearTimeout(timer);
     };
   });
@@ -398,18 +437,25 @@
   const sentReads = new Map();
   const engagementTarget = $derived(
     savedRankingMode === 'fast' && view === 'read' && !menu &&
-    sel?.article.id === readCandidate && sel?.article.user_rating == null ? readCandidate : null,
+    sel?.article.id === readCandidate ? readCandidate : null,
   );
   $effect(() => {
     const id = engagementTarget;
-    if (id == null) return;
+    if (id == null || !reader) return;
     const now = Date.now();
-    for (const [seenID, time] of sentReads) if (now - time >= 3600000) sentReads.delete(seenID);
-    if (sentReads.has(id)) return;
-    return trackReading(() => send('POST', '/articles/' + id + '/engagement'), () => {
-      sentReads.set(id, Date.now());
-      void refreshLiveFeed(true);
-    });
+    for (const [seenID, value] of sentReads) if (now - value.time >= 3600000) sentReads.delete(seenID);
+    const prior = sentReads.get(id) ?? {};
+    if (prior.stage === 'done') return;
+    return trackReading(reader, body => send('POST', '/articles/' + id + '/engagement', body), (next, fraction) => {
+      if (savedRankingMode !== 'fast') return;
+      const old = sentReads.get(id);
+      if (old?.stage === 'done' && next !== 'done') return;
+      sentReads.delete(id);
+      sentReads.set(id, { stage: next, fraction: Math.max(fraction, old?.fraction ?? 0), time: Date.now() });
+      while (sentReads.size > 1200) sentReads.delete(sentReads.keys().next().value);
+      // No extra list request: the existing live refresh reflects the weak
+      // repetition cost without jumping the active reader on every event.
+    }, prior);
   });
   function closeReader() {
     autoOpened = true;
@@ -434,7 +480,7 @@
       });
       if (controller.signal.aborted) return;
       sel = { ...data, article: { ...match, ...data.article }, fromSession };
-      if (deliberate && savedRankingMode === 'fast' && sel.article.user_rating == null && sel.article.feed_id != null)
+      if (deliberate && savedRankingMode === 'fast' && sel.article.feed_id != null)
         readCandidate = id;
       preview = null;
       popped = 0;
@@ -852,10 +898,12 @@
           {#each list as a (a.id)}
             <button
               class="post"
+              data-post-id={a.id}
               use:watch={tracking && online && a.position ? { id: a.id, slate } : null}
+              use:watchFast={fastViewTracking ? a.id : null}
               aria-current={sel?.article.id === a.id}
               onclick={() => open(a.id)}
-              animate:flip={{ duration: t(300), easing: cubicOut }}
+              animate:flip={{ duration: t(savedRankingMode === 'fast' ? 0 : 300), easing: cubicOut }}
             >
               <span class="press-content">
                 <span class="flex items-center gap-2">
@@ -873,6 +921,9 @@
                       : fmt(a.final_score, 2)}
                     {#if a.selection_reason && tracking && a.selection_reason !== 'rank'}
                       · {reasons[a.selection_reason]}{/if}
+                    {#if a.fast_reason && savedRankingMode === 'fast'}
+                      <span title={fastDetails(a.fast_reason)}>· {fastReasons[a.fast_reason.kind] ?? 'По прогнозу'}</span>
+                    {/if}
                     {#if a.is_outlier}
                       · Выброс{/if}
                     {#if a.user_rating != null}<span class="ml-auto">Моя оценка {fmt(a.user_rating, 1)}</span>{/if}
@@ -938,6 +989,12 @@
                 <strong>{a.author || a.feed}</strong>
                 <span>{a.author && a.feed && a.feed !== a.author ? a.feed + ' · ' : ''}{date(a.published_at)}</span>
               </div>
+              {#if a.fast_reason && savedRankingMode === 'fast'}
+                <details class="text-sm text-mute my-2">
+                  <summary class="cursor-pointer">{fastReasons[a.fast_reason.kind] ?? 'По прогнозу'} · Почему в ленте</summary>
+                  <p class="my-2">{fastDetails(a.fast_reason)}</p>
+                </details>
+              {/if}
               <Reader feedId={a.feed_id} url={a.url} item={sel.item} title={a.title} {dark} />
               <div class="post-rating">
                 <h2>Оцените пост</h2>

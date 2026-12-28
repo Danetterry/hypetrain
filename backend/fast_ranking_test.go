@@ -150,8 +150,8 @@ func TestFastRankingIntegration(t *testing.T) {
 		t.Fatal("repeated read changed timestamp")
 	}
 	reading := get("/api/articles?session=live")
-	if index(first, "beta") <= index(first, "alpha") || index(reading, "beta") >= index(reading, "alpha") {
-		t.Fatal("weak reading feedback failed to reverse relative rank", index(first, "alpha"), index(first, "beta"), index(reading, "alpha"), index(reading, "beta"))
+	if index(first, "beta") <= index(first, "alpha") || index(reading, "beta") <= index(reading, "alpha") {
+		t.Fatal("implicit reading must not reverse topic preference", index(first, "alpha"), index(first, "beta"), index(reading, "alpha"), index(reading, "beta"))
 	}
 	if err := rate(ctx, db, id, 5, ""); err != nil {
 		t.Fatal(err)

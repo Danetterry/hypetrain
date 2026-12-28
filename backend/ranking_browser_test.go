@@ -63,7 +63,13 @@ func TestFastRankingBrowser(t *testing.T) {
 					return
 				}
 				a, e := pgx.CollectOneRow(rs, pgx.RowToStructByPos[Article])
-				reply(w, map[string]any{"article": a, "item": map[string]string{"content_text": "Locally generated article body."}}, e)
+				body := "Locally generated article body."
+				if a.Title == "Loud news 4" {
+					body = strings.Repeat("Long locally generated test article with many meaningful words.\n\n", 500)
+				} else if a.Title == "Loud news 5" {
+					body = strings.Repeat("A moderately sized local article for normalized partial reading. ", 12)
+				}
+				reply(w, map[string]any{"article": a, "item": map[string]string{"content_text": body}}, e)
 				return
 			}
 		}

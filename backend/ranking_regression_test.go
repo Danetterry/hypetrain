@@ -171,6 +171,20 @@ func TestFastRankingDenseBenchmark(t *testing.T) {
 	ex("UPDATE articles SET user_rating=CASE WHEN id%2=0 THEN 5 ELSE 1 END,rated_at=now() WHERE id<=48")
 	ex("UPDATE articles SET last_engaged_at=now() WHERE id BETWEEN 49 AND 72")
 	ex("ANALYZE articles")
+	if os.Getenv("HYPETRAIN_RANK_PLAN") == "1" {
+		rows, err := db.Query(ctx, "EXPLAIN (ANALYZE,BUFFERS) "+fastRankingSQL+" SELECT id FROM ranked ORDER BY rank LIMIT 300", "", nil, nil, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			var line string
+			if err := rows.Scan(&line); err != nil {
+				t.Fatal(err)
+			}
+			t.Log(line)
+		}
+		rows.Close()
+	}
 	mux := routes(db, nil, &Pipeline{db: db, sched: cron.New()})
 	for _, q := range []string{"", "", "", "?feed_id=2", "?feed_id=2", "?feed_id=2"} {
 		w := httptest.NewRecorder()

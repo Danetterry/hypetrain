@@ -249,6 +249,7 @@ await page.route('**/api/**', async (r) => {
     return r.fulfill({ status: 204 });
   }
   if (key === 'progress') return r.fulfill({ json: progress });
+  if (key === 'fast-engagement') return r.fulfill({status:204});
   if (key === 'impressions') {
     for (const id of r.request().postDataJSON().ids) impressions.add(id);
     return r.fulfill({ status: 204 });
@@ -572,7 +573,7 @@ try {
     page.waitForResponse(r => r.url().endsWith('/api/settings') && r.request().method() === 'PUT' && r.ok()),
     btn('Сохранить').click(),
   ]);
-  await page.getByText(/Последние оценки влияют сразу/).waitFor();
+  await page.getByText(/Ваши оценки — основной сигнал интереса/).waitFor();
   assert.equal(settings.ranking_mode, 'fast');
   await btn('Меню').click();
   await page.getByText('Все статьи', { exact: true }).first().click();
