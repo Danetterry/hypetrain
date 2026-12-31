@@ -573,8 +573,17 @@
       notify('Фид удалён');
       load();
     });
+  function discardConfig() {
+    if (!dirty || pending['Настройки']) return;
+    // Restore just this form's saved snapshot. This is not a server reset and
+    // does not affect separately saved proxy, theme or ranking state.
+    cfg = JSON.parse(original);
+    if (error.startsWith('Настройки — ')) error = '';
+    notify('Несохранённые изменения отменены');
+  }
   const saveCfg = () =>
     act(async () => {
+      if (!dirty || busy) return;
       const before = JSON.parse(original);
       const reembed =
         before.embed_model !== cfg.embed_model ||
@@ -1168,10 +1177,13 @@
           class="settings-head flex flex-wrap items-center justify-between gap-4 px-4 md:px-10 pt-7 pb-6 border-b border-line"
         >
           {@render pageHead('Настройки', '', 'Оформление, расписание, источники и параметры модели.')}
-          <span class="flex items-center gap-3">
+          <span class="flex flex-wrap items-center gap-2 max-w-full">
             <span aria-live="polite">
-              {#if pending['Настройки']}Сохранение…{:else if dirty}Есть изменения{/if}
+              {#if pending['Настройки']}Сохранение…{:else if dirty && busy}Сохранение будет доступно после завершения обработки.{:else if dirty}Есть изменения{/if}
             </span>
+            {#if dirty}
+              <button type="button" class="btn btn-ghost" disabled={pending['Настройки']} onclick={discardConfig}>Отменить изменения</button>
+            {/if}
             <button class="btn btn-primary h-[46px]" disabled={!dirty || busy || pending['Настройки']}>
               Сохранить
             </button>
