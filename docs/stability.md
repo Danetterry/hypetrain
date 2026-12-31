@@ -80,3 +80,11 @@ python3 tests/compose.py
 Если код ошибки HTTP уже известен, он не теряется при обрыве тела ответа.
 Содержимое нечитаемого JSON в уведомление не попадает. Локальные проверки:
 `cd frontend && node --test tests/api-errors.mjs`.
+
+### Interrupted reader navigation and removed posts
+
+Returning to a search or feed after navigating away restarts its interrupted
+request without waiting for the periodic sync. A detail 404 offers a targeted
+list refresh rather than repeatedly opening a missing post. Transient failures
+still retry the original post. Neither recovery changes the active filter or
+throws away an unrelated story that is already open.

@@ -318,7 +318,9 @@
           if (node && readerFlight === request && path === readerPath(forceGlobal))
             scroller.scrollTop += node.getBoundingClientRect().top - scroller.getBoundingClientRect().top - offset;
         }
+        if (readerFlight !== request || controller.signal.aborted || path !== readerPath(forceGlobal)) return false;
         listFailure = null;
+        return true;
       } catch (e) {
         if (!controller.signal.aborted && readerFlight === request && path === readerPath(forceGlobal))
           listFailure = { path, label: failure, message: e.message };
@@ -512,13 +514,24 @@
       if (reader) reader.scrollTop = 0;
     } catch (e) {
       if (!controller.signal.aborted && view === 'read')
-        detailFailure = { id, fromDashboard, deliberate, title: match?.title, message: e.message };
+        detailFailure = { id, fromDashboard, deliberate, title: match?.title, message: e.message, missing: e.status === 404 };
     } finally {
       if (articleRequest === controller) {
         articleRequest = null;
         opening = null;
       }
     }
+  }
+  async function refreshMissingArticle() {
+    const failed = detailFailure;
+    if (!failed?.missing) return;
+    detailFailure = null;
+    const path = readerPath();
+    const applied = await refreshReader(false, true);
+    // A previously opened *different* story remains readable. Never mutate the
+    // list from a failed details GET; only its own server response is authoritative.
+    if (applied && view === 'read' && path === readerPath() && !opening &&
+        sel?.article.id === failed.id && !list.some(a => a.id === failed.id)) closeReader(true);
   }
   let autoOpened = $state(false);
   $effect(() => {
@@ -712,10 +725,15 @@
     const path = readerPath();
     const reading = view === 'read' && online;
     const delay = q.trim() ? 160 : 0;
-    if (!reading) return;
+    if (!reading) {
+      // Other views may replace a pending scoped request with a global slate.
+      previousReaderPath = undefined;
+      return;
+    }
     if (path === previousReaderPath) return;
-    previousReaderPath = path;
     const timer = setTimeout(() => {
+      // A cancelled debounce has not actually requested this path.
+      previousReaderPath = path;
       if (readerFlight?.path !== path) void refreshReader();
     }, delay);
     return () => clearTimeout(timer);
@@ -873,8 +891,13 @@
         <div class="min-w-0 max-h-36 overflow-auto wrap-anywhere">
           {#if error}{error}
           {:else if detailFailure}
-            Не удалось открыть {detailFailure.title ? '«' + detailFailure.title + '»' : 'статью'}: {detailFailure.message}
-            <button class="underline" onclick={() => open(detailFailure.id, detailFailure.fromDashboard, detailFailure.deliberate)}>Повторить открытие</button>
+            {#if detailFailure.missing}
+              Статья больше недоступна{detailFailure.title ? ': «' + detailFailure.title + '»' : ''}.
+              <button class="underline" onclick={refreshMissingArticle}>Обновить список</button>
+            {:else}
+              Не удалось открыть {detailFailure.title ? '«' + detailFailure.title + '»' : 'статью'}: {detailFailure.message}
+              <button class="underline" onclick={() => open(detailFailure.id, detailFailure.fromDashboard, detailFailure.deliberate)}>Повторить открытие</button>
+            {/if}
           {:else}
             {#each problems as problem}<p>{problem}</p>{/each}
             {#if blockedFeeds.length}
@@ -882,7 +905,11 @@
                 {pending['Запуск'] ? 'Запускаем…' : busy ? 'Идёт обработка…' : 'Повторить обработку'}
               </button>
             {/if}
-            <button class="underline" disabled={loading} onclick={() => load(true)}>Проверить снова</button>
+            {#if activeListFailure && problems.length === 1}
+              <button class="underline" disabled={scopeLoading} onclick={() => refreshReader(view !== 'read')}>Повторить загрузку списка</button>
+            {:else}
+              <button class="underline" disabled={loading} onclick={() => load(true)}>Проверить снова</button>
+            {/if}
           {/if}
         </div>
         <button
