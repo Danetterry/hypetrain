@@ -7,3 +7,5 @@ torrc
 .env.*
 
 xray/
+
+frontend/src/fonts/preview-only/

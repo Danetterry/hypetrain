@@ -49,9 +49,9 @@
 </script>
 
 {#snippet entry(key, label, hint, placeholder, rows)}
-  <div class="grid min-w-0 gap-1.5">
+  <div class="grid min-w-0 gap-2">
     <label class="font-bold" for="proxy-{key}">{label}</label>
-    <textarea id="proxy-{key}" class="field py-2.5 font-mono text-sm" style:height="{rows * 1.4 + 1.5}rem"
+    <textarea id="proxy-{key}" class="field py-3 font-mono text-sm" style:height="{rows * 1.4 + 1.5}rem"
       {rows} autocomplete="off" spellcheck="false" maxlength={key === 'xray' ? 262144 : 16000} disabled={remove[key]}
       placeholder={status['has_' + key] ? 'Сохранено. Вставьте новое значение для замены.' : placeholder}
       bind:value={values[key]} oninput={() => (error = message = '')}></textarea>
@@ -63,12 +63,12 @@
 {/snippet}
 
 <details class="border-t border-line text-sm">
-  <summary class="cursor-pointer px-[22px] py-4 hover:bg-hover">
+  <summary class="cursor-pointer panel-inset py-4 hover:bg-hover">
     <span class="font-semibold">Прокси для лент</span>
     <span class="badge ml-2">{modes[status.mode] || 'Неизвестно'}</span>
     {#if status.list_failed || status.result === 'failed'}<span class="text-star ml-2">Ошибка подключения</span>{/if}
   </summary>
-  <fieldset disabled={pending} class="min-w-0 grid gap-4 border-t border-line px-[22px] py-5">
+  <fieldset disabled={pending} class="min-w-0 grid gap-4 border-t border-line panel-inset py-5">
     {#if status.mode !== 'direct'}
       <div class="flex flex-wrap gap-x-6 gap-y-2">
         {#if status.mode === 'auto'}

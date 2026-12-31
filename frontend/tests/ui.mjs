@@ -351,10 +351,10 @@ try {
   }
   await stationaryPress(page.locator('.feed-row .navi').first());
   await stationaryPress(page.locator('.sort button').first());
-  assert(await page.locator('.brand strong').evaluate((el) => getComputedStyle(el).fontFamily.includes('Inter')));
+  assert(await page.locator('.brand strong').evaluate((el) => getComputedStyle(el).fontFamily.includes('Hypetrain UI')));
   assert(
     await page
-      .locator('article *')
+      .locator('article .paper, article .paper *')
       .evaluateAll(
         (nodes) => nodes.length > 0 && nodes.every((el) => getComputedStyle(el).fontFamily.includes('Gauge')),
       ),
@@ -599,7 +599,7 @@ try {
   await btn('Меню').click();
   await page.getByText('Все статьи', { exact: true }).first().click();
   await shot('posts');
-  assert(await page.locator('.mobile-bar strong').evaluate((el) => getComputedStyle(el).fontFamily.includes('Inter')));
+  assert(await page.locator('.mobile-bar strong').evaluate((el) => getComputedStyle(el).fontFamily.includes('Hypetrain UI')));
   await page.locator('.post').first().click();
   await shot('mobile');
   fail = false;

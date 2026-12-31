@@ -54,14 +54,14 @@
   </button>
   {#if open}
     <div id="adapter-menu" class="rounded-lg border border-line bg-card overflow-hidden min-w-0">
-      <div class="flex items-center gap-2 p-2 border-b border-line">
+      <div class="catalog-search flex items-center gap-2 border-b border-line">
         <Icon name="search" />
         <input type="text" role="combobox" aria-label="Поиск по каталогу" aria-expanded="true"
           aria-controls="adapter-options" aria-autocomplete="list" autocomplete="off"
           aria-activedescendant={matches.length ? `adapter-${cursor}` : undefined}
-          class="min-w-0 flex-1 h-10 px-2" placeholder="Поиск по каталогу" bind:this={filter}
+          class="min-w-0 flex-1 catalog-input" placeholder="Поиск по каталогу" bind:this={filter}
           bind:value={search} onkeydown={navigate} oninput={() => { cursor = 0; visible = batch; options.scrollTop = 0; }} />
-        <span class="text-sm text-mute px-1 num" aria-live="polite">{matches.length}</span>
+        <span class="text-sm text-mute num" aria-live="polite">{matches.length}</span>
       </div>
       <div id="adapter-options" role="listbox" aria-label={plural} bind:this={options}
         onscroll={({ currentTarget: el }) => {

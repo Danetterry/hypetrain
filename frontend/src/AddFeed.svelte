@@ -258,7 +258,7 @@
 </script>
 
 <div class="add-feed" in:fly|global={{ y: 10, duration: t(320), easing: cubicOut }}>
-  <div class="px-4 md:px-10 pt-7 pb-6 border-b border-line">
+  <div class="page-header px-4 md:px-10 border-b border-line">
     {@render pageHead(editing ? 'Редактировать фид' : 'Добавить фид', '', editing ? 'Изменения затронут новые публикации. Сохранённые статьи и оценки останутся.' : 'Проверьте источник и выберите, какие публикации попадут в ленту.')}
     {#if editing && !saved}
       <button class="btn mt-3" disabled={saving} onclick={() => goSource(editing.id)}>Отмена</button>
@@ -338,7 +338,7 @@
                   />
                 </label>
               {/if}
-              <div class="grid gap-1.5 min-w-0">
+              <div class="grid gap-2 min-w-0">
                 <label>Прокси источника
                   <select class="field" bind:value={proxy}>
                     <option value="">По общим настройкам</option>
@@ -472,9 +472,9 @@
             {#if fresh && (searching || radar.length || radarError || result?.choices?.length)}
               <section class="border-b border-line">
                 <h3 class="card-h"><Icon name="hub" />Найденные источники</h3>
-                {#if searching}<p class="px-5 py-3 text-mute" role="status">Ищем маршруты RSSHub…</p>{/if}
+                {#if searching}<p class="panel-inset py-3 text-mute" role="status">Ищем маршруты RSSHub…</p>{/if}
                 {#if radarError}
-                  <p class="px-5 py-3 text-mute wrap-anywhere">{radarError} <a class="underline" href="#journal" target="_blank" rel="noopener noreferrer">Журнал источников</a></p>
+                  <p class="panel-inset py-3 text-mute wrap-anywhere">{radarError} <a class="underline" href="#journal" target="_blank" rel="noopener noreferrer">Журнал источников</a></p>
                 {/if}
                 <div>
                   {#each [...(result?.choices ?? []), ...radar] as choice}
@@ -506,22 +506,22 @@
               </div>
             {:else}
               {#if problem}
-                <div class="p-5 border-b border-line">
+                <div class="panel-body border-b border-line">
                   <p role="alert" class="text-error font-bold wrap-anywhere">{problem}</p>
                   {#if !result}<button type="button" class="btn mt-3" disabled={!!previewBlock} onclick={() => form.requestSubmit()}>Повторить проверку</button>{/if}
                   <a class="btn mt-3" href="#journal" target="_blank" rel="noopener noreferrer">Открыть журнал источников <Icon name="open_in_new" size={16} /></a>
                   <p class="mt-2 text-sm text-mute">Журнал откроется в новой вкладке, параметры фида останутся здесь.</p>
                 </div>
               {/if}
-              {#if result?.warning}<p class="p-5 text-mute wrap-anywhere">{result.warning}</p>{/if}
+              {#if result?.warning}<p class="panel-body text-mute wrap-anywhere">{result.warning}</p>{/if}
               {#if result?.count}
-                <div class="p-5 border-b border-line">
+                <div class="panel-body border-b border-line">
                   <strong class="text-lg wrap-anywhere">{result.title}</strong>
                   <p class="text-sm text-mute">Показано {result.items.length} из {result.count}</p>
                 </div>
                 <ol>
                   {#each result.items as item}
-                    <li class="px-5 py-4 border-b border-line wrap-anywhere">
+                    <li class="panel-inset py-4 border-b border-line wrap-anywhere">
                       {#if item.url}<a
                           class="font-bold hover:underline"
                           href={item.url}
@@ -542,7 +542,7 @@
                     </li>
                   {/each}
                 </ol>
-              {:else if result}<p class="p-5">Выберите одну из найденных лент для проверки.</p>{/if}
+              {:else if result}<p class="panel-body">Выберите одну из найденных лент для проверки.</p>{/if}
             {/if}
           </div>
           <div class="fields actions border-t border-line">
@@ -570,7 +570,7 @@
   .layout {
     display: grid;
     grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-    gap: 20px;
+    gap: var(--panel-gap);
     align-items: start;
   }
   .preview {
@@ -593,27 +593,34 @@
   .card-h {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: var(--s2);
   }
   .fields {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 14px;
-    padding: 20px;
+    gap: var(--s4);
+    padding: var(--panel-pad);
   }
   .modes {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 4px;
-    background: var(--color-base-200);
-    padding: 4px;
+    gap: 1px;
+    border: 1px solid var(--rule);
+    background: var(--rule);
     border-radius: 10px;
   }
   .modes button {
-    padding: 8px 3px;
     border-radius: 7px;
-    font-weight: bold;
+    min-height: 44px;
+    padding: var(--s2) var(--s1);
+    background: var(--color-base-100);
+    color: var(--color-base-content);
+    font-weight: 500;
+    font-size: var(--ui-body);
+    line-height: var(--ui-control-line);
   }
+  .modes button:last-child:nth-child(3n + 1) { grid-column: 1 / -1; }
+  .modes button:last-child:nth-child(3n + 2) { grid-column: span 2; }
   .modes button:hover,
   .choice:hover {
     background: var(--color-base-300);
@@ -621,24 +628,26 @@
   .modes button[aria-pressed='true'] {
     background: var(--color-base-content);
     color: var(--color-base-100);
+    font-weight: 600;
   }
+  .modes button[aria-pressed='true']:focus-visible { outline-color: var(--color-base-100); }
   .choice {
     display: flex;
     flex-direction: column;
     width: 100%;
     text-align: left;
     overflow-wrap: anywhere;
-    padding: 12px 20px;
+    padding: var(--s3) var(--panel-pad);
     border-bottom: 1px solid var(--rule);
   }
   label {
     display: grid;
-    gap: 6px;
-    font-weight: bold;
+    gap: var(--s2);
+    font-weight: 500;
     min-width: 0;
   }
   select.field, input.field {
-    background: var(--color-base-200);
+    background-color: var(--color-base-200);
     border-color: transparent;
     font-weight: 400;
   }
@@ -649,6 +658,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    min-height: var(--control-size);
     cursor: pointer;
   }
   .selectors {
@@ -660,6 +670,8 @@
     .modes {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
+    .modes button:last-child:nth-child(n) { grid-column: auto; }
+    .modes button:last-child:nth-child(2n + 1) { grid-column: 1 / -1; }
   }
   .preview-toggle { display: none; }
   @container (width < 870px) {
@@ -671,9 +683,9 @@
       box-shadow: 0 4px 24px #0002;
     }
     .preview-title, .preview:not(.expanded) #preview-content { display: none; }
-    .preview-toggle { display: flex; width: 100%; padding: 12px 16px; }
+    .preview-toggle { display: flex; width: 100%; padding: var(--s3) var(--panel-pad); }
     .preview:not(.expanded) .preview-toggle { border: 0; }
-    .actions { padding: 12px 16px; gap: 8px; }
+    .actions { padding: var(--s3) var(--panel-pad); gap: 8px; }
     form :global(:is(input, button, select, textarea)) { scroll-margin-bottom: 76px; }
   }
   @media (max-height: 500px) {

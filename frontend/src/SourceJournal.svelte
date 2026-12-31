@@ -86,7 +86,7 @@
 </script>
 
 <section class="source-journal" aria-label="Журнал источников">
-  <div class="flex flex-wrap items-center justify-between gap-4 px-4 md:px-10 pt-7 pb-6 border-b border-line">
+  <div class="flex flex-wrap items-center justify-between gap-4 page-header px-4 md:px-10 border-b border-line">
     {@render pageHead('Журнал источников', entries.length ? errors + ' ошибок / ' + entries.length : '', 'Предпросмотр, добавление и обновление фидов, загрузка каталогов адаптеров.')}
     <button class="btn" onclick={refresh} disabled={loading} aria-label="Обновить журнал">
       <Icon name="refresh" size={19} class={loading ? 'animate-spin' : ''} />{loading ? 'Загружаем…' : 'Обновить журнал'}
@@ -94,10 +94,10 @@
   </div>
 
   <div class="px-4 md:px-10 py-6 flex flex-col gap-4">
-    <div class="card p-4 md:p-5">
+    <div class="card panel-body">
       <div class="grid grid-cols-1 min-[360px]:grid-cols-2 md:grid-cols-[repeat(auto-fit,minmax(min(100%,180px),1fr))] gap-3 items-end">
         <label class="flex flex-col gap-2">
-          <span class="font-bold">Результат</span>
+          <span class="font-medium">Результат</span>
           <select class="field" bind:value={outcome}>
             <option value="all">Все события</option>
             <option value="error">Только ошибки</option>
@@ -105,20 +105,20 @@
           </select>
         </label>
         <label class="flex flex-col gap-2">
-          <span class="font-bold">Источник</span>
+          <span class="font-medium">Источник</span>
           <select class="field" bind:value={source}>
             <option value="all">Все</option>
             {#each sourceOptions as [value, label]}<option {value}>{label}</option>{/each}
           </select>
         </label>
         <label class="flex flex-col gap-2">
-          <span class="font-bold">Транспорт</span>
+          <span class="font-medium">Транспорт</span>
           <select class="field" bind:value={transport}>
             <option value="all">Все</option>
             {#each transportOptions as [value, label]}<option {value}>{label}</option>{/each}
           </select>
         </label>
-        <button class="btn" disabled={outcome === 'all' && source === 'all' && transport === 'all'}
+        <button class="btn filter-reset" disabled={outcome === 'all' && source === 'all' && transport === 'all'}
           onclick={() => { outcome = source = transport = 'all'; }}>
           Сбросить фильтры
         </button>
@@ -128,7 +128,7 @@
 
     <p class="text-sm text-mute" aria-live="polite">{status}</p>
     {#if copyText}
-      <div class="card p-4">
+      <div class="card panel-body">
         <label class="font-bold flex flex-col gap-2">
           Текст безопасной записи
           <textarea bind:this={copyInput} readonly value={copyText} rows="10" class="textarea w-full font-mono text-sm"></textarea>
@@ -147,13 +147,13 @@
 
     <div class="card" aria-busy={loading}>
       {#if loading && !entries.length}
-        <p class="p-5 text-mute"><span class="loading loading-sm"></span> Загружаем события…</p>
+        <p class="panel-body text-mute"><span class="loading loading-sm"></span> Загружаем события…</p>
       {:else if !filtered.length && !failed}
-        <p class="p-5 text-mute">{entries.length ? 'Нет событий по выбранным фильтрам.' : 'Журнал пока пуст. Проверьте или обновите источник.'}</p>
+        <p class="panel-body text-mute">{entries.length ? 'Нет событий по выбранным фильтрам.' : 'Журнал пока пуст. Проверьте или обновите источник.'}</p>
       {:else}
         <ol aria-label="События журнала" class="divide-y divide-line">
           {#each filtered as entry}
-            <li class="p-4 md:p-5 min-w-0 journal-event">
+            <li class="panel-body min-w-0 journal-event">
               <div class="flex flex-wrap justify-between items-start gap-3">
                 <div class="flex flex-wrap gap-2 items-center">
                   <span class="pill {entry.outcome === 'error' ? 'text-error' : entry.outcome === 'ok' ? 'text-ok' : 'text-mute'}">

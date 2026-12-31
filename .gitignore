@@ -14,3 +14,5 @@ backend/hypetrain
 /backend/media-cache/
 
 /xray/config.json
+
+/frontend/src/fonts/preview-only/

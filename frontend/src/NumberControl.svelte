@@ -53,8 +53,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
-    padding: 16px 20px;
+    gap: var(--s4);
+    padding: var(--s4) var(--panel-pad);
   }
   :global(.setting) + .setting {
     border-top: 1px solid var(--rule);
@@ -64,21 +64,24 @@
     align-items: center;
     background: var(--color-base-200);
     border-radius: 9px;
-    padding: 3px;
+    padding: var(--s1);
     flex: none;
   }
   .stepper:focus-within {
     outline: 2px solid currentColor;
   }
   .stepper button {
-    width: 36px;
-    height: 36px;
+    width: 40px;
+    height: 40px;
   }
   input {
     appearance: textfield;
     width: 72px;
     text-align: center;
-    height: 36px;
+    height: 40px;
+    padding: 8px 4px;
+    font-size: var(--ui-body);
+    line-height: var(--ui-body-line);
     background: var(--color-base-100);
     border-radius: 6px;
     font-weight: bold;
@@ -96,15 +99,20 @@
     .setting {
       flex-direction: column;
       align-items: stretch;
-      gap: 10px;
-      padding: 14px 16px;
+      gap: var(--s3);
+      padding: var(--s4) var(--panel-pad);
     }
     input {
       flex: 1;
     }
     .stepper button {
       width: 44px;
-      height: 40px;
+      height: var(--control-size);
     }
+    input { height: var(--control-size); padding-block: 10px; }
+  }
+  @media (hover: none) {
+    .stepper button { width: var(--control-size); height: var(--control-size); }
+    .stepper input { height: var(--control-size); padding-block: 10px; }
   }
 </style>

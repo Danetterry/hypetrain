@@ -7,7 +7,7 @@
   logs: false;
 }
 @theme inline {
-  --font-sans: 'PT Sans', sans-serif;
+  --font-sans: 'Hypetrain UI', Inter, sans-serif;
   --color-bg: var(--color-base-200);
   --color-ink: var(--color-base-content);
   --color-body: var(--color-base-content);
@@ -27,6 +27,27 @@
 }
 :root,
 [data-theme] {
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 20px;
+  --s6: 24px;
+  --control-size: 44px;
+  --ui-body: 16px;
+  --ui-body-line: 24px;
+  --ui-control-line: 20px;
+  --ui-meta: 14px;
+  --ui-meta-line: 20px;
+  --ui-micro: 12px;
+  --ui-micro-line: 16px;
+  --ui-section: 18px;
+  --ui-section-line: 24px;
+  --ui-title: 40px;
+  --ui-title-line: 44px;
+  --panel-pad: var(--s5);
+  --panel-gap: var(--s6);
+  --list-inset: var(--s5);
   --radius-selector: 5px;
   --radius-field: 7px;
   --radius-box: 12px;
@@ -91,7 +112,7 @@
     font-size: 15px;
     box-shadow: none;
     height: 44px;
-    font-weight: 700;
+    font-weight: 600;
   }
   .icon-btn {
     @apply size-11 flex-none grid place-items-center rounded-md text-mute hover:bg-hover hover:text-ink;
@@ -113,7 +134,7 @@
     container-type: inline-size;
   }
   .card-h {
-    @apply px-5 py-4 border-b border-line font-bold text-lg;
+    @apply px-5 py-4 border-b border-line font-semibold text-lg;
   }
   .cell {
     box-shadow:
@@ -160,23 +181,23 @@ nav {
 }
 .brand {
   display: flex;
-  padding: 24px 14px 14px 24px;
+  padding: var(--s6) var(--s4) var(--s4) var(--s6);
 }
 .brand strong,
 .mobile-bar strong {
-  font-family: 'Inter', sans-serif;
+  font-family: var(--font-sans);
   font-weight: 700;
-  letter-spacing: -0.055em;
+  letter-spacing: -0.035em;
 }
 .brand strong,
 .posts h1,
 main h1 {
   font-weight: 700;
-  font-size: clamp(32px, 2.8vw, 48px);
-  line-height: 1.1;
-  letter-spacing: -0.055em;
+  font-size: var(--ui-title);
+  line-height: var(--ui-title-line);
+  letter-spacing: -0.035em;
 }
-/* Optical alignment with the PT Sans heading across its fluid size range. */
+/* Align the page badge to the fluid heading. */
 .page-badge {
   position: relative;
   top: clamp(2px, 0.21vw, 3.5px);
@@ -187,21 +208,22 @@ main h1 {
   padding: 0 12px 20px;
 }
 .section-label {
-  padding: 0 12px 10px;
-  font-weight: bold;
+  padding: 0 var(--s3) var(--s2);
+  font-weight: 700;
   font-size: 20px;
+  line-height: 24px;
   letter-spacing: -0.025em;
 }
 .navi {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: var(--s3);
   text-align: left;
   width: 100%;
-  min-height: 41px;
+  min-height: 40px;
   padding: 0 12px;
   border-radius: 5px;
-  line-height: 1.25;
+  line-height: var(--ui-control-line);
 }
 .navi .num {
   font-size: 14px;
@@ -234,7 +256,7 @@ main h1 {
   background: none;
 }
 .remove {
-  width: 34px;
+  width: 36px;
   display: grid;
   place-items: center;
   flex: none;
@@ -246,12 +268,12 @@ main h1 {
 .sync {
   display: flex;
   align-items: center;
-  margin-top: 10px;
-  gap: 5px;
+  margin-top: var(--s2);
+  gap: var(--s2);
 }
 .sync .btn {
-  width: 36px;
-  height: 36px;
+  width: var(--control-size);
+  height: var(--control-size);
 }
 .messages {
   position: fixed;
@@ -289,7 +311,7 @@ main {
   border-right: 1px solid var(--rule);
 }
 .posts-head {
-  padding: 26px 20px 0;
+  padding: var(--s6) var(--list-inset) 0;
 }
 .posts-head h1 {
   margin-bottom: 12px;
@@ -297,7 +319,9 @@ main {
 .posts-head .input {
   border-color: var(--rule);
   box-shadow: none;
-  font-size: 15px;
+  font-size: var(--ui-body);
+  line-height: var(--ui-body-line);
+  height: var(--control-size);
 }
 .sort {
   display: flex;
@@ -308,22 +332,24 @@ main {
 .sort button {
   flex: 1;
   border-radius: 5px;
-  min-height: 34px;
-  font-size: 15px;
+  min-height: 40px;
+  font-size: var(--ui-body);
+  line-height: var(--ui-control-line);
 }
 .post {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: var(--s1);
   width: 100%;
-  padding: 16px 20px;
+  padding: var(--s4) var(--list-inset);
   text-align: left;
   border-bottom: 1px solid var(--rule);
-  line-height: 1.28;
+  line-height: var(--ui-control-line);
   overflow-wrap: anywhere;
 }
 .post small {
-  font-size: 14px;
+  font-size: var(--ui-meta);
+  line-height: var(--ui-meta-line);
   color: var(--muted);
 }
 article,
@@ -406,15 +432,19 @@ article {
   .mobile-bar {
     display: grid;
     grid-template-columns: 1fr auto 1fr;
-    padding: 5px 10px;
+    height: 56px;
+    flex: none;
+    padding: var(--s1) var(--s3);
+    grid-template-columns: var(--control-size) minmax(0,1fr) var(--control-size);
     border-bottom: 1px solid var(--rule);
-    font-size: 23px;
+    font-size: 24px;
+    line-height: 28px;
     letter-spacing: -0.04em;
   }
   nav {
     display: none;
     position: absolute;
-    inset: 55px 0 0;
+    inset: 56px 0 0;
     background: var(--color-base-200);
     width: 100%;
     z-index: 40;
@@ -432,10 +462,10 @@ article {
     padding: 8px 18px 44px;
   }
   .reader-actions {
-    padding: 3px 6px;
+    padding: var(--s1) var(--s2);
   }
   .posts-head {
-    padding: 16px 16px 0;
+    padding: var(--s4) var(--list-inset) 0;
   }
   .navi,
   .sort button {
@@ -608,8 +638,8 @@ button:enabled:active > .press-content {
     opacity: 0;
     pointer-events: none;
   }
-  .feed-row .edit { right: 34px; }
-  .feed-row:is(:hover, :has(:focus-visible)) .navi { padding-right: 68px; }
+  .feed-row .edit { right: 36px; }
+  .feed-row:is(:hover, :has(:focus-visible)) .navi { padding-right: 72px; }
   .feed-row:is(:hover, :has(:focus-visible)) .remove {
     opacity: 1;
     pointer-events: auto;
@@ -628,13 +658,13 @@ button:enabled:active > .press-content {
 #cfg .card-h {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--s2);
 }
 .settings-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
-  gap: 20px;
+  gap: var(--panel-gap);
 }
 @container (width >= 890px) {
   .settings-grid {
@@ -642,28 +672,33 @@ button:enabled:active > .press-content {
   }
 }
 #cfg .field {
-  background: var(--color-base-200);
+  background-color: var(--color-base-200);
   border: 1px solid transparent;
 }
 #cfg .field:hover {
   border-color: var(--rule);
 }
 #cfg .field:focus {
-  background: var(--color-base-100);
+  background-color: var(--color-base-100);
   outline: 2px solid currentColor;
 }
 .presets {
   display: flex;
-  gap: 4px;
-  padding: 4px;
+  gap: 1px;
+  border: 1px solid var(--rule);
+  background: var(--rule);
   border-radius: 10px;
-  background: var(--color-base-200);
-  margin-top: 6px;
+  margin-top: var(--s2);
 }
 .presets button {
-  flex: 1;
-  padding: 8px 0;
   border-radius: 7px;
+  flex: 1;
+  min-height: 44px;
+  background: var(--color-base-100);
+  font-size: var(--ui-body);
+  line-height: var(--ui-control-line);
+  font-weight: 500;
+  padding: 8px 4px;
   flex-direction: column;
   align-items: center;
 }
@@ -673,29 +708,28 @@ button:enabled:active > .press-content {
 .presets button[aria-pressed='true'] {
   background: var(--color-base-content);
   color: var(--color-base-100);
+  font-weight: 600;
 }
+.presets button[aria-pressed='true']:focus-visible { outline-color: var(--color-base-100); }
 
 @container (width < 700px) {
   .settings-head {
     padding-block: 12px;
-    gap: 6px;
+    gap: var(--s2);
   }
   .settings-head p {
     display: none;
   }
-  .settings-head h1 {
-    font-size: 24px;
-  }
   .settings-head .btn {
     padding-inline: 12px;
-    height: 42px;
+    height: var(--control-size);
   }
 }
 @container (width < 460px) {
   .settings-head > span {
     flex-direction: column-reverse;
-    font-size: 13px;
-    gap: 0;
+    font-size: var(--ui-meta);
+    gap: var(--s1);
   }
 }
 #cfg :is(input, button) {
@@ -704,12 +738,12 @@ button:enabled:active > .press-content {
 /* A child sits one step to the right of its parent. Keep the last
    connector short so it never continues into a neighbouring branch. */
 .feed-tree {
-  --step: 22px;
-  --row: 38px;
+  --step: 24px;
+  --row: 40px;
   --guide: var(--off);
   overflow-x: auto;
 }
-.feed-tree > li + li { margin-top: 3px; }
+.feed-tree > li + li { margin-top: var(--s1); }
 .feed-tree ul { margin-left: var(--step); }
 .feed-tree ul > li { position: relative; }
 .feed-tree ul > li::before,
@@ -723,16 +757,16 @@ button:enabled:active > .press-content {
 .feed-tree ul > li::before {
   top: 0;
   height: calc(var(--row) / 2 + 1px);
-  width: calc(var(--step) - 10px);
+  width: calc(var(--step) - 12px);
   border-bottom: 1px solid var(--guide);
   border-radius: 0 0 0 5px;
 }
 .feed-tree ul > li:not(:last-child)::before { border-radius: 0; }
-.feed-tree ul > .feed-item::before { width: calc(var(--step) + 6px); }
+.feed-tree ul > .feed-item::before { width: calc(var(--step) + 4px); }
 .feed-tree ul > li:not(:last-child)::after { top: 0; bottom: 0; }
 .feed-tree .navi {
   min-height: var(--row);
-  gap: 9px;
+  gap: var(--s2);
   padding-left: 0;
   background: none;
 }
@@ -744,9 +778,9 @@ button:enabled:active > .press-content {
   border-radius: 6px;
   align-items: stretch;
 }
-.feed-tree .feed-row { margin-left: 18px; min-width: 128px; }
-.feed-tree .feed-row .navi { padding-left: 6px; }
-.feed-tree > .feed-item .feed-row { margin-left: 7px; }
+.feed-tree .feed-row { margin-left: var(--s4); min-width: 128px; }
+.feed-tree .feed-row .navi { padding-left: var(--s2); }
+.feed-tree > .feed-item .feed-row { margin-left: var(--s2); }
 .folder-row .navi[draggable=true] { cursor: grab; }
 .feed-tree.reordering .folder-row .rename { display: none; }
 .folder-row[data-drop=conflict] { outline: 2px dashed var(--color-error); outline-offset: -2px; }
@@ -790,8 +824,8 @@ button:enabled:active > .press-content {
   color: var(--muted);
   border-radius: 5px;
 }
-.tree-action { width: 34px; min-height: 32px; }
-.section-label .tree-action:last-child { margin-right: -10px; }
+.tree-action { width: 36px; min-height: 32px; }
+.section-label .tree-action:last-child { margin-right: -8px; }
 :not(.selected) > .navi .feed-icon { color: var(--muted); }
 .selected :is(.tree-action,.folder-toggle) { color: inherit; }
 .tree-action:hover,button.folder-toggle:hover,.feed-row .remove:hover {
@@ -800,11 +834,11 @@ button:enabled:active > .press-content {
 .feed-tree .num { text-align: right; font-weight: normal; }
 .folder-crumbs {
   display: flex;
-  gap: 6px;
+  gap: var(--s2);
   flex-wrap: wrap;
   color: var(--muted);
   font-size: 14px;
-  margin-bottom: 6px;
+  margin-bottom: var(--s2);
 }
 .folder-crumbs button { overflow-wrap: anywhere; text-align: left; }
 .folder-crumbs button:hover { text-decoration: underline; }
@@ -822,7 +856,7 @@ button:enabled:active > .press-content {
 @media (hover:none) {
   .feed-tree .feed-row, .feed-tree .folder-row { min-width: 210px; }
   .feed-tree .navi { padding-right: 4px; }
-  .feed-tree .remove { width: 36px; }
+  .feed-tree .remove, .feed-tree .rename { width: var(--control-size); }
 }
 .inline-rename {
   display: flex;
@@ -848,3 +882,239 @@ button:enabled:active > .press-content {
 @media (hover: none) {
   .inline-rename .tree-action { width: 36px; }
 }
+
+/* Preserve the article composition and original rounded controls.
+   The UI typeface is browser-local when supplied by the user; Gauge is unchanged. */
+
+.shell .modal-box { border: 1px solid var(--rule); }
+
+/* Restrained typography in forms, preserving the existing section hierarchy
+   and layout. Heavier weights are reserved for headings and key values. */
+#cfg :is(label.font-bold, label.font-semibold) { font-weight: 500; }
+#cfg .card[role=switch] strong { font-weight: 600; }
+#cfg .settings-head .btn, .add-feed .btn { letter-spacing: 0; }
+
+.shell .btn { box-shadow: none; }
+.shell .btn:not(.btn-ghost):disabled {
+  opacity: 1;
+  color: var(--muted);
+  background: var(--color-base-200);
+  border-color: var(--rule);
+}
+.shell .btn-primary:enabled { background: var(--color-base-content); color: var(--color-base-100); }
+.shell .btn-primary:enabled:focus-visible { outline-color: var(--color-base-100); }
+.shell :is(.field, .input, .select, .textarea):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+
+/* V4 measured spacing and typography: preserve the readership composition,
+   normalize the repeated UI roles and align form edges across settings/add/journal. */
+@media (max-width: 767px) {
+  :root, [data-theme] {
+    --ui-title: 32px;
+    --ui-title-line: 36px;
+    --panel-pad: var(--s4);
+    --panel-gap: var(--s4);
+    --list-inset: var(--s4);
+  }
+  .mobile-bar strong { text-align: center; }
+}
+.panel-inset { padding-inline: var(--panel-pad); }
+.panel-body { padding: var(--panel-pad); }
+.panel-full-row { margin-inline: calc(-1 * var(--panel-pad)); padding-inline: var(--panel-pad); width: calc(100% + 2 * var(--panel-pad)); }
+.page-header { padding-block: var(--s6); }
+@media (max-width: 767px) { .page-header { padding-block: var(--s4); } }
+.shell .card-h { padding-inline: var(--panel-pad); gap: var(--s2); font-size: var(--ui-section); line-height: var(--ui-section-line); }
+.shell .card-h h2 { font-size: inherit; line-height: inherit; }
+.shell .page-badge { top: 0; }
+.shell :is(.btn,.input,.select) { font-family: inherit; }
+.shell .btn {
+  font-size: var(--ui-body); line-height: var(--ui-control-line);
+  min-height: var(--control-size); height: auto; max-width: 100%;
+  padding-block: var(--s2); gap: var(--s2);
+  white-space: normal; overflow-wrap: anywhere; text-align: center;
+}
+.shell .btn-square { width: var(--control-size); height: var(--control-size); padding: 0; }
+.shell .btn-sm { font-size: var(--ui-meta); line-height: var(--ui-meta-line); min-height: 36px; height: 36px; }
+.shell .reader-actions .btn { font-size: var(--ui-meta); line-height: var(--ui-meta-line); }
+.shell :is(input,select).field, .shell :is(.select,.input) {
+  min-height: var(--control-size);
+  height: var(--control-size);
+  font-size: var(--ui-body);
+  line-height: var(--ui-body-line);
+}
+.shell .text-sm { font-size: var(--ui-meta); line-height: var(--ui-meta-line); }
+.shell .text-xs { font-size: var(--ui-micro); line-height: var(--ui-micro-line); }
+/* The original Gauge document remains a separate iframe. */
+#cfg :is(label,.setting strong), .source-journal label { font-size: var(--ui-body); line-height: var(--ui-body-line); }
+#cfg .settings-grid > .grid { gap: var(--panel-gap); }
+#cfg .settings-grid .card[role=switch] .press-content > .flex-1 { min-width: 0; }
+#cfg .settings-grid .card[role=switch] .press-content > .flex-1 > span { display: block; }
+#cfg .settings-grid .card[role=switch] .press-content { gap: var(--s3); }
+#cfg .settings-grid .card[role=switch] .press-content > svg { width: 20px; height: 20px; }
+.progress-panel { padding: var(--s3) var(--list-inset); }
+main:not(.reading) > .progress-panel, main:not(.reading) > div > .progress-panel { padding-inline: var(--page-inset, 40px); }
+@media(max-width:767px) { main:not(.reading) > .progress-panel, main:not(.reading) > div > .progress-panel { padding-inline: var(--s4); } }
+.progress-labels { font-size: var(--ui-meta); line-height: var(--ui-meta-line); }
+.progress-labels strong { font-weight: 600; }
+.job progress { height: var(--s1); }
+.posts-head .input > svg { width: 20px; height: 20px; }
+@media (hover:none) {
+  .shell .btn-sm { min-height: var(--control-size); height: var(--control-size); }
+  .shell .tree-action { min-height: var(--control-size); width: var(--control-size); }
+  .shell .folder-toggle { min-height: var(--control-size); }
+  .shell .inline-rename .tree-action { width: var(--control-size); }
+}
+
+#cfg .card[role=switch]:not(:focus-visible) { outline: none; box-shadow: none; }
+#cfg .card[role=switch]:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+
+/* A common edge inset for native menu arrows; keep browser select behavior. */
+.shell select.field {
+  appearance: none;
+  padding-right: 36px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+                    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 20px) center, calc(100% - 16px) center;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+}
+.shell .select { gap: var(--s2); }
+@media(max-width:767px) {
+  .shell .filter-reset { font-size: var(--ui-meta); padding-inline: var(--s2); }
+}
+.posts-head .text-lg { line-height: var(--ui-section-line); }
+#cfg .settings-grid .card .cell .truncate { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.add-feed .layout > form > fieldset { gap: var(--panel-gap); }
+
+
+/* V5: text-box interior only. Shared 16px horizontal inset and a 24px
+   line box centered inside 44px controls, excluding border and adornments.
+   The 9px vertical inset is deliberate: (44 - 2 - 24) / 2. */
+:root, [data-theme] {
+  --field-inset: var(--s4);
+  --field-line: var(--ui-body-line);
+  --field-inset-y: 9px;
+  --field-end-select: 36px;
+}
+.shell :is(input.field, select.field, select.select, button.select) {
+  box-sizing: border-box;
+  padding-block: var(--field-inset-y);
+  padding-inline-start: var(--field-inset);
+  padding-inline-end: var(--field-inset);
+  font-size: var(--ui-body);
+  line-height: var(--field-line);
+}
+.shell :is(select.field, select.select, button.select) {
+  padding-inline-end: var(--field-end-select);
+}
+.shell :is(select.select, button.select) { background-position: right 16px center; }
+.shell button.select {
+  display: block; text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.shell .posts-head .input {
+  box-sizing: border-box;
+  display: flex; align-items: center; gap: var(--s2);
+  padding: var(--field-inset-y) var(--field-inset);
+}
+.shell .posts-head .input input {
+  padding: 0; margin: 0; height: var(--field-line); min-width: 0;
+  font-size: var(--ui-body); line-height: var(--field-line);
+}
+.shell .catalog-search {
+  box-sizing: border-box;
+  min-height: var(--control-size);
+  padding: var(--field-inset-y) var(--field-inset);
+  gap: var(--s2); align-items: center;
+}
+.shell .catalog-search input {
+  padding: 0; margin: 0; height: var(--field-line);
+  min-width: 0; font-size: var(--ui-body); line-height: var(--field-line);
+}
+/* Keep the compound search focus on the padded row, not against the glyphs. */
+.shell .catalog-search:focus-within {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+.shell .catalog-search input:focus-visible { outline: none; }
+/* Code and copied journal diagnostics keep their monospace 14/20 rhythm. */
+.shell :is(textarea.field, textarea.textarea) {
+  box-sizing: border-box;
+  padding: var(--s3) var(--field-inset);
+  line-height: var(--ui-meta-line);
+}
+.shell .inline-rename input {
+  /* Compact editor within the tree; 30px height and a 20px text line. */
+  padding: 4px var(--s2);
+  font-size: var(--ui-body);
+  line-height: var(--ui-control-line);
+}
+.shell :is(input.field,.posts-head .input input,.catalog-search input,textarea.field,textarea.textarea,.inline-rename input)::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+.shell :is(input.field,.posts-head .input input,.catalog-search input,textarea.field,textarea.textarea,.stepper input,.inline-rename input) {
+  caret-color: currentColor;
+}
+.shell :is(input.field,textarea.field,select.field,select.select):user-invalid,
+.shell :is(input.field,textarea.field,select.field,select.select)[aria-invalid=true] {
+  border-color: var(--color-error);
+}
+
+/* V6: preserve the reader geometry; align the list's metadata hierarchy and
+   integrate the pipeline status with the navigation's existing type/grid. */
+.posts-summary {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+  gap: var(--s1) var(--s3);
+}
+.posts-count { font-size: var(--ui-section); line-height: var(--ui-section-line); font-weight: 700; }
+.posts-mode {
+  margin-inline-start: auto; white-space: nowrap;
+  color: var(--muted); font-size: var(--ui-meta); line-height: var(--ui-meta-line); font-weight: 400;
+}
+.post-meta {
+  display: flex; flex-wrap: wrap; align-items: center;
+  gap: var(--s1) var(--s2);
+}
+.post-score, .post-user-rating {
+  display: inline-flex; align-items: center; white-space: nowrap; gap: var(--s1);
+}
+.post-score svg { align-self: center; }
+.post-tag { display: inline-flex; align-items: baseline; gap: var(--s1); max-width: 100%; min-width: 0; }
+.post-user-rating { margin-inline-start: auto; }
+.sync {
+  display: grid; grid-template-columns: var(--control-size) minmax(0, 1fr) var(--control-size);
+  align-items: center; gap: 0;
+  margin: var(--s2) calc(-1 * var(--s3)) calc(-1 * var(--s3));
+  padding: var(--s2) var(--s3) var(--s3); border-top: 1px solid var(--rule);
+}
+.sync-status {
+  min-width: 0; min-height: var(--control-size); padding: var(--s1) var(--s2) var(--s1) 0;
+  display: flex; align-items: center; text-align: left; overflow-wrap: anywhere;
+  font-size: var(--ui-body); line-height: var(--ui-control-line); border-radius: var(--radius-selector);
+}
+.sync-status:hover { background: var(--color-base-300); }
+
+/* V7: distinguish the numerical forecast from the editorial reason labels.
+   The thin rule belongs to its label, so it never wraps off by itself. */
+.post-score { gap: 6px; }
+.post-score .num { font-weight: 600; }
+.post-tag { align-items: center; gap: 6px; }
+.post-tag > span:first-child { flex: none; }
+.post-score + .post-tag { gap: 7px; }
+.post-score + .post-tag > span:first-child {
+  width: 1px; height: 12px; font-size: 0; line-height: 0;
+  background: currentColor; opacity: 0.55;
+}
+/* V8: equal 6px gaps on each side of a dot between reason labels.
+   The first rule and the right-aligned user rating retain their V7 spacing. */
+.post-meta { column-gap: 6px; }
+.post-score + .post-tag { margin-inline-start: 2px; }
+.post-user-rating { padding-inline-start: 2px; }
+
+/* V9: progress and reader toolbars are application chrome, not article prose.
+   Scope the UI family to these shared bars; Gauge remains on the article. */
+.shell :is(.progress-panel, .reader-actions),
+.shell :is(.progress-panel, .reader-actions) * { font-family: var(--font-sans); }

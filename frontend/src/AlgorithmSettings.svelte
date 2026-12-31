@@ -44,7 +44,7 @@
 
 <section class="card">
   <h2 class="card-h"><Icon name="psychology" />Рекомендации</h2>
-  <div class="cell px-5 py-4 flex flex-col gap-2">
+  <div class="cell panel-inset py-4 flex flex-col gap-2">
     <label for="ranking-mode" class="font-semibold">Режим ленты</label>
     <select id="ranking-mode" class="select w-full" {disabled} bind:value={cfg.ranking_mode}>
       <option value="classic">Классический</option>
@@ -61,7 +61,7 @@
   {#each fields as [name, title, min, max, step, hint]}
     <NumberControl {name} {title} {min} {max} {step} {hint} {disabled} bind:value={cfg[name]} />
   {/each}
-  <p class="text-sm text-mute border-t border-line p-5">
+  <p class="text-sm text-mute border-t border-line panel-body">
     Настройки классического алгоритма создают новую версию для сравнения метрик. Быстрая лента использует тот же базовый прогноз и свежие личные оценки, но не смешивает своей динамической выдачей статистику классических сессий. Все оценки сохраняются.
   </p>
 </section>

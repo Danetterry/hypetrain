@@ -178,11 +178,11 @@
 {/snippet}
 
 {#snippet rows(items, value)}
-  <div class="px-[22px] pt-1.5 pb-2.5">
+  <div class="panel-inset pt-2 pb-3">
     {#each items as a (a.id)}
       <button
         onclick={() => openFrom(a.id)}
-        class="-mx-[22px] px-[22px] w-[calc(100%+44px)] flex items-center gap-4 min-h-[52px] border-b border-rule last:border-0 text-left font-medium cursor-pointer hover:bg-hover"
+        class="panel-full-row flex items-center gap-4 min-h-[52px] border-b border-rule last:border-0 text-left font-medium cursor-pointer hover:bg-hover"
       >
         <span class="press-content">
           <span class="flex-1 min-w-0 truncate">{a.title}</span>
@@ -196,7 +196,7 @@
 {/snippet}
 
 <div in:fly={{ y: 10, duration: t(320), easing: cubicOut }}>
-  <div class="flex flex-wrap items-center justify-between gap-4 px-4 md:px-10 pt-7 pb-6 border-b border-line">
+  <div class="flex flex-wrap items-center justify-between gap-4 page-header px-4 md:px-10 border-b border-line">
     {@render pageHead(
       'Дашборд',
       `${feeds.length} ${plural(feeds.length, ['фид', 'фида', 'фидов'])}`,
@@ -287,12 +287,12 @@
       >
         <!-- svelte-ignore a11y_no_static_element_interactions (drag is a mouse shortcut; the ← → buttons move it from the keyboard) -->
         <header
-          class="group card-h py-1.5 min-h-[52px] flex items-center gap-2.5 flex-wrap"
+          class="group card-h py-2 min-h-[52px] flex items-center gap-2 flex-wrap"
           draggable={editing}
           ondragstart={() => (dragged = wd.id)}
           ondragend={() => (dragged = null)}
         >
-          <h2 class="m-0 text-[17px] font-semibold">{widgets[wd.id]}</h2>
+          <h2 class="m-0 text-lg font-semibold">{widgets[wd.id]}</h2>
           {#if wd.id === 'unrated'}<span class="pill pill-sm text-ink num">
               {articles.filter((a) => a.user_rating == null).length}
             </span>{/if}
@@ -325,8 +325,8 @@
           {@const daily = stats?.daily?.map((d) => d.n) ?? []}
           <div class="kpi-grid grid">
             <div class="cell min-h-[150px] flex flex-col">
-              <div class="px-[22px] pt-[18px] flex flex-col gap-1.5">
-                <span class="text-mute text-sm">Статей из фидов</span><span class="text-[30px] font-semibold num">
+              <div class="panel-inset pt-4 flex flex-col gap-2">
+                <span class="text-mute text-sm">Статей из фидов</span><span class="text-[32px] leading-9 font-semibold num">
                   {stats?.articles ?? '—'}
                 </span>
               </div>
@@ -346,17 +346,17 @@
               </svg>
             </div>
             <div class="cell min-h-[150px] flex flex-col">
-              <div class="px-[22px] pt-[18px] flex flex-col gap-1.5">
-                <span class="text-mute text-sm">С эмбеддингом</span><span class="text-[30px] font-semibold num">
+              <div class="panel-inset pt-4 flex flex-col gap-2">
+                <span class="text-mute text-sm">С эмбеддингом</span><span class="text-[32px] leading-9 font-semibold num">
                   {stats?.embedded ?? '—'}
                 </span>
               </div>
-              <span class="mt-auto px-[22px] pb-4 text-mute text-[13px] truncate">{cfg?.embed_model ?? ''}</span>
+              <span class="mt-auto panel-inset pb-4 text-mute text-sm truncate">{cfg?.embed_model ?? ''}</span>
             </div>
             <div class="cell min-h-[150px] flex flex-col">
-              <div class="px-[22px] pt-[18px] flex flex-col gap-1.5">
-                <span class="text-mute text-sm">Оценено</span><span class="flex flex-wrap items-baseline gap-1.5">
-                  <span class="text-[30px] font-semibold num">{stats?.rated ?? '—'}</span><span
+              <div class="panel-inset pt-4 flex flex-col gap-2">
+                <span class="text-mute text-sm">Оценено</span><span class="flex flex-wrap items-baseline gap-2">
+                  <span class="text-[32px] leading-9 font-semibold num">{stats?.rated ?? '—'}</span><span
                     class="text-mute text-sm num"
                   >
                     лично
@@ -368,9 +368,9 @@
               </span>
             </div>
             <div class="cell min-h-[150px] flex flex-col">
-              <div class="px-[22px] pt-[18px] flex flex-col gap-1.5">
+              <div class="panel-inset pt-4 flex flex-col gap-2">
                 <span class="text-mute text-sm">Выбросов</span><span
-                  class="text-[30px] font-semibold num {stats?.outliers ? 'text-star' : ''}"
+                  class="text-[32px] leading-9 font-semibold num {stats?.outliers ? 'text-star' : ''}"
                 >
                   {stats?.outliers ?? '—'}
                 </span>
@@ -384,11 +384,11 @@
               </div>
             </div>
             <div class="cell min-h-[150px] flex flex-col">
-              <div class="px-[22px] pt-[18px] flex flex-col gap-1.5">
+              <div class="panel-inset pt-4 flex flex-col gap-2">
                 <span class="text-mute text-sm">Средний рейтинг</span><span
-                  class="flex flex-wrap items-baseline gap-1.5"
+                  class="flex flex-wrap items-baseline gap-2"
                 >
-                  <span class="text-[30px] font-semibold num">{fmt(stats?.avg_score)}</span>{@render stars(
+                  <span class="text-[32px] leading-9 font-semibold num">{fmt(stats?.avg_score)}</span>{@render stars(
                     stats?.avg_score,
                   )}
                 </span>
@@ -458,7 +458,7 @@
                   {/each}{/if}
               </div>
               <div
-                class="flex flex-wrap items-center gap-2.5 px-[22px] py-3 border-t border-rule text-mute text-[13px]"
+                class="flex flex-wrap items-center gap-2 panel-inset py-3 border-t border-rule text-mute text-sm"
               >
                 <span>Рейтинг ниже</span>
                 <span class="flex gap-1" aria-hidden="true">
@@ -472,7 +472,7 @@
               </div>
             </div>
             <div
-              class="flex-[2_1_300px] min-w-0 px-[22px] py-3 lg:border-l border-line flex flex-col"
+              class="flex-[2_1_300px] min-w-0 panel-inset py-3 lg:border-l border-line flex flex-col"
               aria-label="Распределение рейтинга"
             >
               {#each hist.map((n, k) => [(1 + k * 0.5).toFixed(1), n]) as [label, n] (label)}
@@ -519,7 +519,7 @@
         {:else if wd.id === 'daily'}
           <Publications daily={stats?.daily} />
         {:else if wd.id === 'runs'}
-          <div class="px-[22px] pt-1.5 pb-2.5">
+          <div class="panel-inset pt-2 pb-3">
             {#each (stats?.runs ?? []).slice(0, 6) as r (r.id)}
               <div class="flex items-center gap-3 min-h-[52px] border-b border-rule last:border-0" title={r.error}>
                 {#if !r.finished_at}<span class="size-2 flex-none rounded-full bg-star animate-pulse"
@@ -543,12 +543,12 @@
             {/each}
           </div>
         {:else if wd.id === 'feeds'}
-          <div class="px-[22px] pt-1.5 pb-2.5">
+          <div class="panel-inset pt-2 pb-3">
             {#each feeds ?? [] as f (f.id)}
               <button
                 onclick={() => goSource(feedName(f))}
                 title={f.last_error}
-                class="-mx-[22px] px-[22px] w-[calc(100%+44px)] flex items-center gap-3 min-h-[52px] border-b border-rule last:border-0 text-left font-medium cursor-pointer hover:bg-hover"
+                class="panel-full-row flex items-center gap-3 min-h-[52px] border-b border-rule last:border-0 text-left font-medium cursor-pointer hover:bg-hover"
               >
                 <span class="press-content">
                   {@render dotStatus(f.last_error, !f.last_fetched)}
@@ -562,7 +562,7 @@
             {/each}
           </div>
         {:else if wd.id === 'services'}
-          <div class="px-[22px] pt-1.5 pb-2.5">
+          <div class="panel-inset pt-2 pb-3">
             {#each services as [name, err]}
               <div class="flex items-center gap-3 min-h-[52px] border-b border-rule">
                 {@render dotStatus(err, health == null)}

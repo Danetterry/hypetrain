@@ -10,7 +10,7 @@
 </script>
 
 <div class="flex flex-wrap flex-1">
-  <div class="cell flex-[1_1_154px] p-5 flex flex-col gap-1">
+  <div class="cell flex-[1_1_154px] panel-body flex flex-col gap-1">
     <span class="text-mute text-sm" aria-live="polite">{current?.day ?? 'За период'}</span>
     <strong class="text-3xl num">{daily ? (current?.n ?? sum) : '—'}</strong>
     <div class="join mt-auto pt-3">
@@ -31,13 +31,13 @@
     </div>
   </div>
   {#if !daily || !sum}
-    <p class="flex-1 p-5 min-w-40 text-mute self-center">{daily ? 'За этот период публикаций нет' : 'Нет данных'}</p>
+    <p class="flex-1 panel-body min-w-40 text-mute self-center">{daily ? 'За этот период публикаций нет' : 'Нет данных'}</p>
   {:else}
     <div
       role="group"
       aria-label="Число публикаций по дням"
       class:week={days.length <= 7}
-      class="days flex-[4_1_410px] min-w-0 px-5 py-4 flex"
+      class="days flex-[4_1_410px] min-w-0 panel-inset py-4 flex"
     >
       {#each days as d, k (d.day)}
         <button

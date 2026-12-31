@@ -7,6 +7,7 @@
   import Progress from './Progress.svelte';
   import NumberControl from './NumberControl.svelte';
   import AlgorithmSettings from './AlgorithmSettings.svelte';
+  import FontSettings from './FontSettings.svelte';
   import FolderTree from './FolderTree.svelte';
   import { folderTree } from './folders.js';
   import AddFeed from './AddFeed.svelte';
@@ -854,10 +855,10 @@
 {#snippet pageHead(title, badge, sub)}
   <div class="flex flex-col gap-2">
     <div class="flex flex-wrap items-center gap-3">
-      <h1 class="m-0 text-[26px] font-semibold tracking-[-0.01em]">{title}</h1>
+      <h1 class="m-0 page-heading">{title}</h1>
       {#if badge}<span class="pill num page-badge">{badge}</span>{/if}
     </div>
-    <p class="m-0 text-mute text-[16px]">{sub}</p>
+    <p class="m-0 text-mute text-base">{sub}</p>
   </div>
 {/snippet}
 
@@ -907,10 +908,10 @@
           disabled={loading}
           onclick={() => load(true)}
         >
-          <Icon name="refresh" size={17} class={loading ? 'animate-spin' : ''} />
+          <Icon name="refresh" size={20} class={loading ? 'animate-spin' : ''} />
         </button>
         <button
-          class="flex-1 text-left min-w-0 text-sm"
+          class="sync-status"
           title={stats?.next_run ? 'Следующий запуск ' + date(stats.next_run) : 'Обновление данных'}
           onclick={() => {
             dismissed = '';
@@ -1004,9 +1005,11 @@
             </div>
           {/if}
           <h1 title={sourceTitle} class="truncate">{sourceTitle}</h1>
-          <div class="flex items-center justify-between gap-2">
-            <span class="font-bold text-lg">Посты · {list.length}{#if savedRankingMode === 'fast' && sort === 'rank' && !q.trim() && (!activeSmart || source === 'all')}<span class="text-xs text-mute font-normal ml-2">Быстрая лента</span>{/if}</span>
-
+          <div class="posts-summary">
+            <span class="posts-count">Посты <span aria-hidden="true">·</span> <span class="num">{list.length}</span></span>
+            {#if savedRankingMode === 'fast' && sort === 'rank' && !q.trim() && (!activeSmart || source === 'all')}
+              <span class="posts-mode">Быстрая лента</span>
+            {/if}
           </div>
           <label class="input w-full mt-4">
             <Icon name="search" size={17} />
@@ -1044,22 +1047,29 @@
                   <small>{ago(a.published_at)}</small>
                 </span>
                 <span class="line-clamp-2">{a.title}</span>
-                <small class="flex gap-2 items-center flex-wrap">
-                  {#if opening === a.id}<span class="loading loading-xs"></span>Открываем…
+                <small class="post-meta">
+                  {#if opening === a.id}<span class="post-score"><span class="loading loading-xs"></span><span>Открываем…</span></span>
                   {:else}
-                    <Icon name="star_fill" size={16} />{a.final_score == null
-                      ? a.embedded
-                        ? 'Нет прогноза'
-                        : 'В очереди'
-                      : fmt(a.final_score, 2)}
+                    <span class="post-score">
+                      <Icon name="star_fill" size={16} />
+                      <span class:num={a.final_score != null}>{a.final_score == null
+                        ? a.embedded
+                          ? 'Нет прогноза'
+                          : 'В очереди'
+                        : fmt(a.final_score, 2)}</span>
+                    </span>
                     {#if a.selection_reason && tracking && a.selection_reason !== 'rank'}
-                      · {reasons[a.selection_reason]}{/if}
+                      <span class="post-tag"><span aria-hidden="true">·</span><span>{reasons[a.selection_reason]}</span></span>
+                    {/if}
                     {#if a.fast_reason && savedRankingMode === 'fast'}
-                      <span title={fastDetails(a.fast_reason)}>· {fastReasons[a.fast_reason.kind] ?? 'По прогнозу'}</span>
+                      <span class="post-tag" title={fastDetails(a.fast_reason)}><span aria-hidden="true">·</span><span>{fastReasons[a.fast_reason.kind] ?? 'По прогнозу'}</span></span>
                     {/if}
                     {#if a.is_outlier}
-                      · Выброс{/if}
-                    {#if a.user_rating != null}<span class="ml-auto">Моя оценка {fmt(a.user_rating, 1)}</span>{/if}
+                      <span class="post-tag"><span aria-hidden="true">·</span><span>Выброс</span></span>
+                    {/if}
+                    {#if a.user_rating != null}
+                      <span class="post-user-rating"><span>Моя оценка</span> <span class="num">{fmt(a.user_rating, 1)}</span></span>
+                    {/if}
                   {/if}
                 </small>
               </span>
@@ -1254,7 +1264,7 @@
         in:fly={{ y: 10, duration: t(320), easing: cubicOut }}
       >
         <div
-          class="settings-head flex flex-wrap items-center justify-between gap-4 px-4 md:px-10 pt-7 pb-6 border-b border-line"
+          class="settings-head page-header flex flex-wrap items-center justify-between gap-4 px-4 md:px-10 border-b border-line"
         >
           {@render pageHead('Настройки', '', 'Оформление, расписание, источники и параметры модели.')}
           <span class="flex flex-wrap items-center gap-2 max-w-full">
@@ -1264,7 +1274,7 @@
             {#if dirty}
               <button type="button" class="btn btn-ghost" disabled={pending['Настройки']} onclick={discardConfig}>Отменить изменения</button>
             {/if}
-            <button class="btn btn-primary h-[46px]" disabled={!dirty || busy || pending['Настройки']}>
+            <button class="btn btn-primary" disabled={!dirty || busy || pending['Настройки']}>
               Сохранить
             </button>
           </span>
@@ -1276,9 +1286,9 @@
               <h2 class="card-h"><Icon name="hub" />Сервисы</h2>
               <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
                 {#each services as [name, err, role]}
-                  <div class="cell px-[22px] py-5 flex flex-col gap-2 min-w-0">
+                  <div class="cell panel-inset py-5 flex flex-col gap-2 min-w-0">
                     <span class="text-mute text-sm">{name}</span>
-                    <span class="flex items-center gap-2.5 text-[22px] font-semibold">
+                    <span class="flex items-center gap-2 text-2xl font-semibold">
                       {@render dotStatus(err, health == null)}{failures['Сервисы']
                         ? 'Нет связи'
                         : health == null
@@ -1287,12 +1297,12 @@
                             ? 'Недоступен'
                             : 'Доступен'}
                     </span>
-                    <span class="text-[13px] break-all {err ? 'text-star' : 'text-mute'}">{err || role}</span>
+                    <span class="text-sm break-all {err ? 'text-star' : 'text-mute'}">{err || role}</span>
                   </div>
                 {/each}
-                <div class="cell px-[22px] py-5 flex flex-col gap-2 min-w-0">
+                <div class="cell panel-inset py-5 flex flex-col gap-2 min-w-0">
                   <span class="text-mute text-sm">Модель</span>
-                  <span class="flex items-center gap-2.5 text-[22px] font-semibold min-w-0">
+                  <span class="flex items-center gap-2 text-2xl font-semibold min-w-0">
                     {@render dotStatus(!health?.model_ready, health == null)}<span class="truncate">
                       {health?.model || cfg?.embed_model || '—'}
                     </span>
@@ -1300,23 +1310,23 @@
                   {#if health && !health.model_ready}
                     <button
                       type="button"
-                      class="btn h-9 self-start"
+                      class="btn self-start"
                       disabled={dirty || busy || pending['Запуск']}
                       onclick={() => trigger('/pull')}
                     >
                       {health.pulling ? 'Скачивается…' : 'Скачать в Ollama'}
                     </button>
                   {:else}
-                    <span class="text-mute text-[13px]">
+                    <span class="text-mute text-sm">
                       {health ? 'Загружена в Ollama' : 'Проверка…'}{health?.quantization
                         ? ' · ' + health.quantization
                         : ''}
                     </span>
                   {/if}
-                  {#if health?.pull_msg}<span class="text-mute text-[13px] break-all">{health.pull_msg}</span>{/if}
+                  {#if health?.pull_msg}<span class="text-mute text-sm break-all">{health.pull_msg}</span>{/if}
                 </div>
               </div>
-              {#if health?.models?.length}<p class="m-0 px-[22px] py-3 border-t border-line text-mute text-[13px]">
+              {#if health?.models?.length}<p class="m-0 panel-inset py-3 border-t border-line text-mute text-sm">
                   В Ollama: <span class="text-ink">{health.models.join(', ')}</span>
                 </p>{/if}
               {#if health?.feed_proxy && !failures['Сервисы']}
@@ -1330,7 +1340,7 @@
               role="switch"
               aria-checked={dark}
               aria-label="Тёмная тема"
-              class="card flex-row items-center justify-between gap-4 px-5 py-4 text-left hover:bg-hover"
+              class="card flex-row items-center justify-between gap-3 panel-inset py-4 text-left hover:bg-hover"
               onclick={switchTheme}
             >
               <span class="press-content">
@@ -1343,10 +1353,12 @@
               </span>
             </button>
 
+            <FontSettings />
+
             <section class="card">
               <h2 class="card-h"><Icon name="schedule" />Расписание и источники</h2>
               {#if cfg}
-                <div class="grid gap-4 p-5">
+                <div class="grid gap-4 panel-body">
                   {#each fields.filter((f) => f[4] === 0) as [key, label, type, hint]}
                     <div class="min-w-0">
                       <label for="setting-{key}" class="font-bold">{label}</label>
@@ -1375,14 +1387,14 @@
                         disabled={!!pending['Настройки']}
                         bind:value={cfg[key]}
                         aria-describedby="h-{key}"
-                        class="field mt-1.5 num"
+                        class="field mt-2 num"
                       />
                       <span id="h-{key}" class="block mt-1 text-mute text-sm">{hint}</span>
                     </div>
                   {/each}
                 </div>
               {:else}
-                <p class="p-5 text-mute">{failures['Настройки'] ? 'Настройки недоступны' : 'Загрузка…'}</p>
+                <p class="panel-body text-mute">{failures['Настройки'] ? 'Настройки недоступны' : 'Загрузка…'}</p>
               {/if}
             </section>
             {#if cfg}
@@ -1400,7 +1412,7 @@
                     bind:value={cfg[name]}
                   />
                 {/each}
-                <p class="text-mute text-sm p-5 border-t border-line">
+                <p class="text-mute text-sm panel-body border-t border-line">
                   После сохранения начнётся пересчёт. Смена модели требует полного запуска.
                 </p>
               </section>
@@ -1410,7 +1422,7 @@
             {#if cfg}<AlgorithmSettings bind:cfg disabled={!!pending['Настройки']} />{/if}
             <section class="card">
               <h2 class="card-h"><Icon name="play_arrow_fill" />Действия</h2>
-              <div class="flex flex-wrap items-center gap-3 p-[22px]">
+              <div class="flex flex-wrap items-center gap-3 panel-body">
                 <button type="button" class="btn" disabled={busy || pending['Запуск']} onclick={() => trigger('/run')}>
                   Полный прогон
                 </button>
