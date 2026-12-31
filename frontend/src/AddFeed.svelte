@@ -1,5 +1,5 @@
 <script>
-  import { tick, untrack } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
   import { api, send } from './api.js';
   import NumberControl from './NumberControl.svelte';
   import Icon from './Icon.svelte';
@@ -48,7 +48,8 @@
   let paths = $state(initial.kind === 'json' ? fields(jsonFields) : { headline: 'title', link: 'url' }),
     previewBody = $state(),
     expanded = $state(false),
-    form = $state();
+    form = $state(),
+    checkButton = $state();
   let mode = $state(initial.kind ?? 'auto'),
     address = $state(initial.kind === 'hub' ? '' : initial.url ?? ''),
     route = $state(initial.kind === 'hub' ? initial.url : ''),
@@ -125,7 +126,23 @@
   const key = $derived(JSON.stringify(source));
   const fresh = $derived(checked === key);
   const ready = $derived(fresh && result?.count > 0);
-  let request = 0;
+  let request = 0, controller;
+  function invalidatePreview() {
+    request++;
+    controller?.abort();
+    controller = null;
+  }
+  onDestroy(invalidatePreview);
+  async function cancelCheck() {
+    invalidatePreview();
+    checked = '';
+    checking = searching = expanded = false;
+    result = null;
+    radar = [];
+    problem = radarError = '';
+    await tick();
+    checkButton?.focus({ preventScroll: true });
+  }
   function select(value) {
     mode = value;
     if (value === 'reddit') {
@@ -138,11 +155,15 @@
     radar = [];
     radarError = '';
     searching = false;
-    request++;
+    invalidatePreview();
   }
   async function check() {
     if (checking || saving) return;
-    const id = ++request;
+    invalidatePreview();
+    const id = request;
+    controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]);
+    expanded = true;
     checked = key;
     problem = '';
     result = null;
@@ -152,7 +173,7 @@
     searching = false;
     if (kind === 'auto') {
       searching = true;
-      api('/resolve?url=' + encodeURIComponent(url))
+      api('/resolve?url=' + encodeURIComponent(url), { signal })
         .then((data) => {
           if (request === id) radar = data ?? [];
         })
@@ -164,14 +185,16 @@
         });
     }
     try {
-      result = await send('POST', '/feeds/preview', source);
+      const response = await send('POST', '/feeds/preview', source, { signal });
+      if (id === request) result = response;
     } catch (e) {
-      problem = e.message;
+      if (id === request) problem = e.message;
     } finally {
-      checking = false;
-      expanded = true;
-      await tick();
-      if (previewBody) previewBody.scrollTop = 0;
+      if (id === request) {
+        checking = false;
+        await tick();
+        if (id === request && previewBody) previewBody.scrollTop = 0;
+      }
     }
   }
   function useChoice(value, isHub) {
@@ -351,7 +374,7 @@
               <label>
                 Название фида<input class="field" placeholder="Из источника" maxlength="200" bind:value={name} />
               </label>
-              <button class="btn btn-primary" disabled={(mode === 'bridge' && !bridge) || (mode === 'reddit' && proxy !== 'direct')}>
+              <button class="btn btn-primary" bind:this={checkButton} disabled={(mode === 'bridge' && !bridge) || (mode === 'reddit' && proxy !== 'direct')}>
                 <Icon name="search" />{checking
                   ? 'Проверяем…'
                   : fresh && result
@@ -445,7 +468,10 @@
               </section>
             {/if}
             {#if checking}
-              <div class="fields"><progress class="progress w-full"></progress>Получаем публикации…</div>
+              <div class="fields">
+                <progress class="progress w-full" aria-label="Проверка источника"></progress>Получаем публикации…
+                <button type="button" class="btn" onclick={cancelCheck}>Отменить проверку</button>
+              </div>
             {:else if !fresh}
               <div class="fields text-mute">
                 <p>
@@ -459,6 +485,7 @@
               {#if problem}
                 <div class="p-5 border-b border-line">
                   <p role="alert" class="text-error font-bold wrap-anywhere">{problem}</p>
+                  {#if !result}<button type="button" class="btn mt-3" onclick={() => form.requestSubmit()}>Повторить проверку</button>{/if}
                   <a class="btn mt-3" href="#journal" target="_blank" rel="noopener noreferrer">Открыть журнал источников <Icon name="open_in_new" size={16} /></a>
                   <p class="mt-2 text-sm text-mute">Журнал откроется в новой вкладке, параметры фида останутся здесь.</p>
                 </div>

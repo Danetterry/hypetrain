@@ -20,5 +20,5 @@ export async function api(path, { onResponse, ...opts } = {}) {
   return response.json();
 }
 
-export const send = (method, path, body) =>
-  api(path, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+export const send = (method, path, body, options = {}) =>
+  api(path, { ...options, method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
