@@ -260,6 +260,9 @@
     }
   }
   let readerFlight = null;
+  // A failed search belongs to that exact query, not every later archive or feed.
+  let listFailure = $state(null);
+  const activeListFailure = $derived(listFailure?.path === readerPath(view !== 'read') ? listFailure : null);
   let lastReaderRefresh = 0;
   function readerPath(forceGlobal = false) {
     const params = new URLSearchParams(forceGlobal || archiveQuery == null ? '' : archiveQuery);
@@ -305,9 +308,10 @@
           if (node && readerFlight === request && path === readerPath(forceGlobal))
             scroller.scrollTop += node.getBoundingClientRect().top - scroller.getBoundingClientRect().top - offset;
         }
-        delete failures[failure];
+        listFailure = null;
       } catch (e) {
-        if (!controller.signal.aborted && readerFlight === request) failures[failure] = e.message;
+        if (!controller.signal.aborted && readerFlight === request && path === readerPath(forceGlobal))
+          listFailure = { path, label: failure, message: e.message };
       } finally {
         if (readerFlight === request) {
           readerFlight = null;
@@ -369,7 +373,7 @@
     ]);
     if (id !== refreshId) return;
     loading = false;
-    if (!Object.keys(failures).length) {
+    if (!activeListFailure && !Object.keys(failures).length) {
       updated = new Date().toLocaleTimeString('ru');
       if (manual) mapRevision++;
       if (manual) notify('Данные обновлены');
@@ -380,6 +384,7 @@
   const blockedFeeds = $derived(feeds.filter(storageFull).map(feedName));
   const problems = $derived(
     [
+      activeListFailure && activeListFailure.label + ' — ' + activeListFailure.message,
       ...Object.entries(failures).map(([name, msg]) => name + ' — ' + msg),
       ...services.filter(([, err]) => err).map(([name, err]) => name + ' — ' + err),
       blockedFeeds.length > 0 &&
@@ -433,6 +438,7 @@
   let reader = $state();
   let opening = $state(null);
   let articleRequest;
+  let detailFailure = $state(null);
   let readCandidate = $state(null);
   const sentReads = new Map();
   const engagementTarget = $derived(
@@ -461,6 +467,7 @@
     autoOpened = true;
     articleRequest?.abort();
     articleRequest = null;
+    detailFailure = null;
     opening = sel = preview = readCandidate = null;
   }
   async function open(id, fromDashboard = false, deliberate = true) {
@@ -473,6 +480,7 @@
     const fromSession = !fromDashboard && tracking && match?.position ? slate : '';
     if (fromSession && online) track(id);
     opening = id;
+    detailFailure = null;
     notice = error = '';
     try {
       const data = await api('/articles/' + id, {
@@ -486,7 +494,8 @@
       popped = 0;
       if (reader) reader.scrollTop = 0;
     } catch (e) {
-      if (!controller.signal.aborted) error = 'Не удалось открыть статью — ' + e.message;
+      if (!controller.signal.aborted && view === 'read')
+        detailFailure = { id, fromDashboard, deliberate, title: match?.title, message: e.message };
     } finally {
       if (articleRequest === controller) {
         articleRequest = null;
@@ -495,6 +504,12 @@
     }
   }
   let autoOpened = $state(false);
+  $effect(() => {
+    if (view !== 'read') {
+      articleRequest?.abort();
+      detailFailure = null;
+    }
+  });
   $effect(() => {
     if (view !== 'read' || autoOpened || sel || opening || !list.length || !matchMedia('(min-width: 1100px)').matches)
       return;
@@ -817,11 +832,15 @@
     </div>
   </nav>
   <div class="messages">
-    {#if error || (issueKey && dismissed !== issueKey)}
+    {#if error || detailFailure || (issueKey && dismissed !== issueKey)}
       <div class="alert alert-error" role="alert" in:fly={{ y: 12, duration: t(240) }}>
         <Icon name="warning" size={19} />
         <div class="min-w-0 max-h-36 overflow-auto wrap-anywhere">
-          {#if error}{error}{:else}
+          {#if error}{error}
+          {:else if detailFailure}
+            Не удалось открыть {detailFailure.title ? '«' + detailFailure.title + '»' : 'статью'}: {detailFailure.message}
+            <button class="underline" onclick={() => open(detailFailure.id, detailFailure.fromDashboard, detailFailure.deliberate)}>Повторить открытие</button>
+          {:else}
             {#each problems as problem}<p>{problem}</p>{/each}
             {#if blockedFeeds.length}
               <button class="underline mr-3" disabled={busy || pending['Запуск']} onclick={() => trigger('/run')}>
@@ -836,6 +855,7 @@
           class="icon-btn"
           onclick={() => {
             if (error) error = '';
+            else if (detailFailure) detailFailure = null;
             else dismissed = issueKey;
           }}
         >
@@ -933,7 +953,7 @@
             </button>
           {:else}
             <div class="px-5 py-6 text-mute">
-              {#if failures[archiveQuery == null ? 'Статьи' : 'Подборка']}Не удалось загрузить статьи. <button class="underline" onclick={() => load()}>
+              {#if activeListFailure}Не удалось загрузить статьи. <button class="underline" disabled={scopeLoading} onclick={() => refreshReader()}>
                   Повторить
                 </button>
               {:else if loading || scopeLoading || (archiveQuery != null && scopedKey !== archiveQuery)}<span class="loading loading-sm"></span> Загружаем статьи…
