@@ -88,3 +88,12 @@ request without waiting for the periodic sync. A detail 404 offers a targeted
 list refresh rather than repeatedly opening a missing post. Transient failures
 still retry the original post. Neither recovery changes the active filter or
 throws away an unrelated story that is already open.
+
+### Rapid ratings and scoped navigation
+
+When a rated post disappears from the current list, the arrows and J/K can
+continue from its last known neighbors in that same scope, even after the
+server reorders the list. The displayed article is not automatically replaced.
+While one rating is being saved, the next article can already be read, but
+its score control is marked unavailable until that write completes. No local
+or synthetic rating is recorded, and the server remains authoritative.

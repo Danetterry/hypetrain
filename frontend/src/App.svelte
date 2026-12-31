@@ -60,6 +60,10 @@
     return clamp(Math.ceil(((e.clientX - r.left) / r.width) * 50) / 10);
   };
   const nudge = (e, a) => {
+    if (pending['Оценка'] || opening) {
+      if (['Enter', 'ArrowRight', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'PageUp', 'PageDown'].includes(e.key)) e.preventDefault();
+      return;
+    }
     if (e.key === 'Enter' && preview != null) return rate(preview);
     const d = { ArrowRight: 0.1, ArrowUp: 0.1, ArrowLeft: -0.1, ArrowDown: -0.1, PageUp: 1, PageDown: -1 }[e.key];
     if (!d) return;
@@ -551,9 +555,12 @@
     view = 'read';
     open(id, true);
   };
+  let ratingTarget = $state(null);
   const rate = (n) =>
     act(async () => {
+      if (!sel || opening) return;
       const id = sel.article.id;
+      ratingTarget = id;
       readCandidate = null;
       const adapting = (stats?.cold_weight ?? 1) > 0 || articles.some(a => a.id === id && a.selection_reason === 'cold');
       try {
@@ -565,6 +572,7 @@
         if (savedRankingMode === 'fast') await refreshReader(false, true);
         else void load(adapting);
       } finally {
+        ratingTarget = null;
         if (sel?.article.id === id) preview = null;
       }
     }, 'Оценка');
@@ -619,12 +627,34 @@
   let mobile = $state(innerWidth < 768);
   let scroller = $state();
 
-  let position = $derived(list.findIndex((a) => a.id === (opening ?? sel?.article.id)));
+  let currentID = $derived(opening ?? sel?.article.id);
+  let position = $derived(list.findIndex((a) => a.id === currentID));
+  // Keep the last known neighbors in this particular list. An explicit rating
+  // can remove the current post from "unrated" (or fast ranking can reorder it).
+  // In that case the reader is still open and should remain navigable.
+  let anchor = $state(null);
+  $effect(() => {
+    if (currentID == null) anchor = null;
+    else if (position >= 0) anchor = { id: currentID, query: archiveQuery, position,
+      prev: list[position - 1]?.id, next: list[position + 1]?.id };
+  });
+  function adjacent(step) {
+    if (position >= 0) return list[position + step];
+    if (anchor?.id !== currentID || anchor?.query !== archiveQuery) return step > 0 ? list[0] : undefined;
+    const neighbor = step > 0 ? anchor.next : anchor.prev;
+    if (neighbor == null) return undefined;
+    // Prefer the same ID even when the server has changed ordering. Fall back
+    // to its former index only if that neighboring item disappeared as well.
+    return list.find(a => a.id === neighbor) ??
+      list[step > 0 ? anchor.position : Math.min(list.length - 1, anchor.position - 1)];
+  }
+  const previousPost = $derived(adjacent(-1));
+  const nextPost = $derived(adjacent(1));
   function stepArticle(step) {
-    const next = list[Math.max(0, position + step)];
+    const next = step > 0 ? nextPost : previousPost;
     if (next) {
       open(next.id);
-      scroller?.children[list.indexOf(next)]?.scrollIntoView({
+      scroller?.querySelector('[data-post-id="' + next.id + '"]')?.scrollIntoView({
         block: 'nearest',
         behavior: reduce ? 'instant' : 'smooth',
       });
@@ -1050,7 +1080,7 @@
               </a>{/if}
             <button
               class="icon-btn"
-              disabled={position < 1}
+              disabled={!previousPost}
               aria-label="Предыдущая статья"
               onclick={() => stepArticle(-1)}
             >
@@ -1058,7 +1088,7 @@
             </button>
             <button
               class="icon-btn"
-              disabled={position < 0 || position >= list.length - 1}
+              disabled={!nextPost}
               aria-label="Следующая статья"
               onclick={() => stepArticle(1)}
             >
@@ -1088,17 +1118,19 @@
                   aria-valuemax="5"
                   aria-valuenow={shown ?? 1}
                   aria-valuetext={shown == null ? 'нет оценки' : `${shown.toFixed(1)} из 5`}
+                  aria-disabled={!!pending['Оценка'] || !!opening}
+                  class:opacity-60={pending['Оценка'] || opening}
                   class="relative flex py-2.5 cursor-pointer touch-none select-none rounded-lg transition-transform duration-300 ease-[cubic-bezier(.34,1.56,.64,1)] hover:scale-[1.04] active:scale-[0.98]"
                   onpointermove={(e) => {
-                    if (e.pointerType === 'mouse' || e.buttons) preview = pick(e);
+                    if (!pending['Оценка'] && !opening && (e.pointerType === 'mouse' || e.buttons)) preview = pick(e);
                   }}
                   onpointerdown={(e) => {
-                    if (e.button !== 0 || !e.isPrimary) return;
+                    if (pending['Оценка'] || opening || e.button !== 0 || !e.isPrimary) return;
                     e.currentTarget.setPointerCapture(e.pointerId);
                     preview = pick(e);
                   }}
                   onpointerup={(e) => {
-                    if (e.currentTarget.hasPointerCapture(e.pointerId)) rate(pick(e));
+                    if (!pending['Оценка'] && !opening && e.currentTarget.hasPointerCapture(e.pointerId)) rate(pick(e));
                   }}
                   onpointercancel={() => (preview = null)}
                   onpointerleave={() => (preview = null)}
@@ -1126,7 +1158,7 @@
 
                 <span class="num text-mute" role="status">
                   {pending['Оценка']
-                    ? 'Сохраняем…'
+                    ? (ratingTarget === a.id ? 'Сохраняем…' : 'Сохраняем предыдущую оценку…')
                     : shown == null
                       ? 'Выберите от 1 до 5 звёзд'
                       : (preview == null && popped ? 'Сохранено · ' : '') + fmt(shown, 1) + ' из 5'}
