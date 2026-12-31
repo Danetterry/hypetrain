@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "test": "node --test tests/api-errors.mjs && node tests/folders.mjs && node tests/source-journal.mjs && node tests/fast-observations.mjs && npm run build && node tests/ui.mjs && node --test --test-concurrency=2 tests/reader-recovery.mjs tests/preview-recovery.mjs tests/progress-order.mjs tests/folder-guard.mjs tests/settings-draft.mjs tests/reader-navigation.mjs tests/rating-navigation.mjs tests/feed-delete-race.mjs tests/folder-move-recovery.mjs"
+    "test": "node --test tests/api-errors.mjs && node tests/folders.mjs && node tests/source-journal.mjs && node tests/fast-observations.mjs && npm run build && node tests/ui.mjs && node --test --test-concurrency=2 tests/reader-recovery.mjs tests/preview-recovery.mjs tests/progress-order.mjs tests/folder-guard.mjs tests/settings-draft.mjs tests/reader-navigation.mjs tests/rating-navigation.mjs tests/feed-delete-race.mjs tests/folder-move-recovery.mjs tests/feed-form-validation.mjs tests/catalog-draft.mjs"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^5.0.3",

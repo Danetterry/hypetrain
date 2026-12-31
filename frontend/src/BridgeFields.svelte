@@ -23,26 +23,33 @@
     context = groups[0] ?? '';
     defaults();
   }
+  let catalogRequest;
   async function load() {
+    catalogRequest?.abort();
+    const controller = new AbortController();
+    catalogRequest = controller;
     loading = true;
     problem = '';
     try {
-      const data = await api('/bridges');
+      const data = await api('/bridges', { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]) });
+      if (controller.signal.aborted || catalogRequest !== controller) return;
       list = Object.entries(data)
         .filter(([, b]) => b.status === 'active')
         .sort((a, b) => a[1].name.localeCompare(b[1].name));
       if (!list.length) problem = 'Нет активных адаптеров RSS-Bridge.';
-      if (bridge && !active) choose('');
-      else if (bridge)
+      // A partial catalogue is not evidence that the user's saved adapter or
+      // draft no longer exists. Only choosing a different adapter resets it.
+      if (bridge && active)
         context = groups.find((g) => Object.keys(active.parameters[g]).some((k) => k in params)) ?? groups[0] ?? '';
     } catch (e) {
-      problem = e.message;
+      if (!controller.signal.aborted && catalogRequest === controller) problem = e.message;
     } finally {
-      loading = false;
+      if (!controller.signal.aborted && catalogRequest === controller) loading = false;
     }
   }
   onMount(() => {
     load();
+    return () => catalogRequest?.abort();
   });
 </script>
 
@@ -52,7 +59,8 @@
   <p role="alert" class="text-error">{problem}</p>
   <button type="button" class="btn" onclick={load}>Повторить</button>
 {:else}
-  <SourcePicker {list} selected={bridge} {choose} label="Адаптер" plural="Адаптеры" />
+  <SourcePicker {list} selected={bridge} {choose} label="Адаптер" plural="Адаптеры"
+    missingLabel={bridge && !active ? bridge + ' (нет в каталоге)' : undefined} />
   {#if active}
     <p class="text-sm text-mute wrap-anywhere">{active.description}</p>
     {#if groups.length > 1}
@@ -108,6 +116,10 @@
       </label>
     {/each}
   {/if}
+{/if}
+{#if !loading && bridge && !active}
+  <p class="text-mute text-sm wrap-anywhere" role="status">Адаптер {bridge} отсутствует в каталоге. Сохранённые параметры не изменены.</p>
+  {#if !problem}<button type="button" class="btn" onclick={load}>Обновить каталог RSS-Bridge</button>{/if}
 {/if}
 
 <style>

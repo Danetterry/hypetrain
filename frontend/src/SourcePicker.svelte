@@ -1,7 +1,7 @@
 <script>
   import Icon from './Icon.svelte';
   import { tick } from 'svelte';
-  let { list, selected, choose, label, plural } = $props();
+  let { list, selected, choose, label, plural, missingLabel } = $props();
   const batch = 100;
   let search = $state(''), visible = $state(batch);
   const query = $derived(search.toLowerCase().trim());
@@ -50,7 +50,7 @@
   <button id="adapter-trigger" type="button" class="select w-full text-left truncate" bind:this={trigger}
     aria-expanded={open} aria-controls="adapter-menu" onclick={() => open ? close() : reveal()}
     onkeydown={(e) => { if (e.key === 'ArrowDown') { e.preventDefault(); reveal(); } }}>
-    {active?.name ?? 'Выберите сайт'}
+    {active?.name ?? missingLabel ?? 'Выберите сайт'}
   </button>
   {#if open}
     <div id="adapter-menu" class="rounded-lg border border-line bg-card overflow-hidden min-w-0">

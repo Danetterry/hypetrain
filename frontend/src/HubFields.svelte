@@ -6,11 +6,16 @@
   let { route = $bindable() } = $props();
   let list = $state.raw([]), selected = $state(''), loading = $state(true), problem = $state('');
 
+  let catalogRequest;
   async function load() {
+    catalogRequest?.abort();
+    const controller = new AbortController();
+    catalogRequest = controller;
     loading = true;
     problem = '';
     try {
-      const catalog = await api('/hub-routes');
+      const catalog = await api('/hub-routes', { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]) });
+      if (controller.signal.aborted || catalogRequest !== controller) return;
       list = Object.entries(catalog).flatMap(([namespace, site]) =>
         Object.entries(site.routes ?? {}).map(([path, item]) => {
           const template = `/${namespace}${path}`;
@@ -24,9 +29,9 @@
       ).sort((a, b) => a[1].name.localeCompare(b[1].name));
       if (!list.length) problem = 'В каталоге RSSHub нет маршрутов.';
     } catch (e) {
-      problem = e.message;
+      if (!controller.signal.aborted && catalogRequest === controller) problem = e.message;
     } finally {
-      loading = false;
+      if (!controller.signal.aborted && catalogRequest === controller) loading = false;
     }
   }
   function choose(template) {
@@ -34,7 +39,7 @@
     const example = list.find(([id]) => id === template)[1].example;
     route = example?.startsWith('/') ? example : template;
   }
-  onMount(() => { load(); });
+  onMount(() => { load(); return () => catalogRequest?.abort(); });
 </script>
 
 {#if loading}

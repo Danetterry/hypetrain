@@ -98,6 +98,12 @@
   const adapter = $derived(kind === 'hub' || kind === 'bridge');
   const servers = $derived(adapter ? [] : proxyStatus?.servers ?? []);
   const missing = $derived(proxy.startsWith('fixed:') && !servers.some((server) => server.id === proxy));
+  const previewBlock = $derived(missing
+    ? adapter ? 'Выберите другой маршрут. Отдельные серверы доступны только без адаптера.'
+      : 'Выберите другой маршрут. Сохранённый прокси недоступен.'
+    : mode === 'reddit' && proxy !== 'direct' ? 'Для Reddit API выберите прокси «Напрямую».'
+    : mode === 'bridge' && !bridge ? 'Выберите адаптер RSS-Bridge.' : '');
+
   const url = $derived(
     mode === 'reddit'
       ? address.trim()
@@ -125,7 +131,7 @@
   });
   const key = $derived(JSON.stringify(source));
   const fresh = $derived(checked === key);
-  const ready = $derived(fresh && result?.count > 0);
+  const ready = $derived(fresh && result?.count > 0 && !previewBlock);
   let request = 0, controller;
   function invalidatePreview() {
     request++;
@@ -157,8 +163,21 @@
     searching = false;
     invalidatePreview();
   }
+  function validChoices(value) {
+    return Array.isArray(value) && value.every(choice =>
+      choice && typeof choice.route === 'string' && typeof choice.title === 'string');
+  }
+  function checkedPreview(data) {
+    if (!data || !Number.isSafeInteger(data.count) || data.count < 0 ||
+        (data.items != null && (!Array.isArray(data.items) || !data.items.every(item => item && typeof item === 'object'))) ||
+        (data.count > 0 && !data.items?.length) || (data.items?.length ?? 0) > data.count ||
+        (data.choices != null && !validChoices(data.choices))) {
+      throw new Error('Сервер вернул некорректный предпросмотр. Повторите проверку.');
+    }
+    return { ...data, items: data.items ?? [] };
+  }
   async function check() {
-    if (checking || saving) return;
+    if (checking || saving || previewBlock) return;
     invalidatePreview();
     const id = request;
     controller = new AbortController();
@@ -175,7 +194,9 @@
       searching = true;
       api('/resolve?url=' + encodeURIComponent(url), { signal })
         .then((data) => {
-          if (request === id) radar = data ?? [];
+          if (request !== id) return;
+          if (data != null && !validChoices(data)) throw new Error('Сервер вернул неожиданный каталог маршрутов.');
+          radar = data ?? [];
         })
         .catch((e) => {
           if (request === id) radarError = 'Поиск RSSHub недоступен. ' + e.message;
@@ -186,7 +207,7 @@
     }
     try {
       const response = await send('POST', '/feeds/preview', source, { signal });
-      if (id === request) result = response;
+      if (id === request) result = checkedPreview(response);
     } catch (e) {
       if (id === request) problem = e.message;
     } finally {
@@ -197,14 +218,16 @@
       }
     }
   }
-  function useChoice(value, isHub) {
+  async function useChoice(value, isHub) {
     select(isHub ? 'hub' : 'feed');
     if (isHub) route = value;
     else address = value;
-    check();
+    await tick();
+    // The chosen route uses a different set of native form constraints.
+    if (!previewBlock) form?.requestSubmit();
   }
   async function save() {
-    if (!ready || saving) return;
+    if (!ready || saving || !form?.reportValidity()) return;
     saving = true;
     problem = '';
     const title = name.trim() || result.title;
@@ -330,7 +353,7 @@
                   </select>
                 </label>
                 <p class="text-sm text-mute" aria-live="polite">
-                  {#if missing}Выберите другой маршрут. Отдельные серверы доступны только без адаптера.
+                  {#if previewBlock}{previewBlock}
                   {:else if !proxy}Используются общие настройки подключения, в том числе при их изменении.
                   {:else if proxy === 'xray'}Используется SOCKS5-вход Xray. WireGuard настраивается на сервере в Xray.
                   {:else if proxy === 'tor'}Используются общие мосты Tor. Первый запуск может занять несколько минут.
@@ -374,7 +397,7 @@
               <label>
                 Название фида<input class="field" placeholder="Из источника" maxlength="200" bind:value={name} />
               </label>
-              <button class="btn btn-primary" bind:this={checkButton} disabled={(mode === 'bridge' && !bridge) || (mode === 'reddit' && proxy !== 'direct')}>
+              <button class="btn btn-primary" bind:this={checkButton} disabled={!!previewBlock}>
                 <Icon name="search" />{checking
                   ? 'Проверяем…'
                   : fresh && result
@@ -428,7 +451,7 @@
                   />
                 </label>
               {/if}
-              <button class="btn">Обновить предпросмотр</button>
+              <button class="btn" disabled={!!previewBlock}>Обновить предпросмотр</button>
             </div>
           </section>
         </fieldset>
@@ -479,13 +502,13 @@
                     ? 'Параметры изменились. Обновите предпросмотр перед сохранением.'
                     : 'Здесь появятся первые пять публикаций. Проверка не сохраняет изменения.'}
                 </p>
-                {#if checked}<button class="btn" onclick={() => form.requestSubmit()}>Проверить изменения</button>{/if}
+                {#if checked}<button class="btn" disabled={!!previewBlock} onclick={() => form.requestSubmit()}>Проверить изменения</button>{/if}
               </div>
             {:else}
               {#if problem}
                 <div class="p-5 border-b border-line">
                   <p role="alert" class="text-error font-bold wrap-anywhere">{problem}</p>
-                  {#if !result}<button type="button" class="btn mt-3" onclick={() => form.requestSubmit()}>Повторить проверку</button>{/if}
+                  {#if !result}<button type="button" class="btn mt-3" disabled={!!previewBlock} onclick={() => form.requestSubmit()}>Повторить проверку</button>{/if}
                   <a class="btn mt-3" href="#journal" target="_blank" rel="noopener noreferrer">Открыть журнал источников <Icon name="open_in_new" size={16} /></a>
                   <p class="mt-2 text-sm text-mute">Журнал откроется в новой вкладке, параметры фида останутся здесь.</p>
                 </div>

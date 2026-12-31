@@ -111,3 +111,15 @@ The keyboard/touch move dialog remains open until the server confirms the
 mutation. A revision conflict reloads the tree and preserves the selected
 destination and order for an explicit retry. If a source, destination or
 anchor disappears, no stale retry or silent move-to-root is permitted.
+
+### Consistent feed preview validation
+
+Every preview button (including retry and auto-detection choices) honors the
+same proxy and adapter validation. A disappeared fixed proxy invalidates
+saving even if its earlier preview succeeded. Structurally invalid preview
+responses keep the editor recoverable; route changes are never substituted
+and the server-side validation remains unchanged.
+
+A missing adapter catalogue entry is shown without resetting its saved
+parameters. Catalogue requests are cancelled on changing source mode, so
+a late catalogue cannot overwrite the newer editor's draft.
