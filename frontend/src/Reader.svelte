@@ -3,7 +3,7 @@
   import { cacheMedia } from './media.js';
   import fonts from './gauge.css?inline';
 
-  let { item, title, dark, url, feedId } = $props();
+  let { item, title, dark, url, feedId, onShortcut } = $props();
   function renderText(text, url) {
     const md = new MarkdownIt({ html: false, breaks: true, linkify: true });
     // Resolve relative links against the article, never the local app.
@@ -48,11 +48,24 @@
   // Only the empty shell participates in iframe load. Insert inert, rewritten
   // nodes directly into the sandbox, then grow the frame as media arrives.
   function fit(frame) {
-    let observer;
+    let observer, source;
+    // Keyboard events do not cross the sandboxed document. Forward only the
+    // reader's own trusted shortcuts; keep typing and native media keys local.
+    function shortcut(event) {
+      if (!event.isTrusted || event.isComposing || event.defaultPrevented || source?.fullscreenElement ||
+          typeof event.target?.closest !== 'function' || event.target.closest('input,textarea,select,button,audio,video,[contenteditable]:not([contenteditable="false"])')) return;
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.code === 'KeyK') onShortcut?.(event);
+      else if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+          (event.key === 'Escape' || event.code === 'KeyJ' || event.code === 'KeyK' || /^[1-5]$/.test(event.key)))
+        onShortcut?.(event);
+    }
     frame.onload = () => {
       observer?.disconnect();
-      main = frame.contentDocument?.querySelector('main');
+      source?.removeEventListener('keydown', shortcut);
+      source = frame.contentDocument;
+      main = source?.querySelector('main');
       if (!main) return;
+      source.addEventListener('keydown', shortcut);
       syncTheme(frame, dark);
       observer = new ResizeObserver(([entry]) => {
         frame.style.height = Math.ceil(entry.target.getBoundingClientRect().height) + 'px';
@@ -62,6 +75,7 @@
     return {
       destroy() {
         observer?.disconnect();
+        source?.removeEventListener('keydown', shortcut);
         frame.onload = null;
       },
     };

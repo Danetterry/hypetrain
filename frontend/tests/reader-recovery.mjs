@@ -17,8 +17,8 @@ async function setup(t, width) {
   const context = await browser.newContext({ viewport: { width, height: 844 }, reducedMotion: 'reduce', hasTouch: width < 500 });
   t.after(() => context.close());
   const page = await context.newPage();
-  const faults = { search: true, detail: true };
-  const calls = { stats: 0, search: 0, detail: 0 };
+  const faults = { search: true, detail: true, form: false };
+  const calls = { stats: 0, search: 0, detail: 0, ratings: [] };
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.setDefaultTimeout(2500);
@@ -36,8 +36,11 @@ async function setup(t, width) {
         calls.detail++;
         if (faults.detail) return route.fulfill({ status: 503, body: 'Тест: статья временно недоступна' });
       }
-      return route.fulfill({ json: { article: stories[id - 1], item: { content_text: 'Текст статьи ' + id } } });
+      return route.fulfill({ json: { article: stories[id - 1], item: faults.form
+        ? { content_html: '<p>Текст статьи ' + id + '</p><textarea aria-label="Поле внутри статьи"></textarea>' }
+        : { content_text: 'Текст статьи ' + id } } });
     }
+    if (/^articles\/[12]\/rating$/.test(key)) calls.ratings.push([key, route.request().postDataJSON().rating]);
     if (route.request().method() === 'POST') return route.fulfill({ status: 204 });
     const fixtures = { articles: stories, folders: { paths: [], revision: 'test' }, feeds: [], settings: { ranking_mode: 'classic' } };
     return route.fulfill({ json: fixtures[key] ?? {} });
@@ -86,3 +89,38 @@ for (const width of [1440, 390]) {
     assert.deepEqual(errors, []);
   });
 }
+
+for (const width of [1440, 390]) {
+  test(width + 'px: reading shortcuts follow focused article text and return focus to its row', async t => {
+    const { page, faults, errors } = await setup(t, width);
+    faults.detail = false;
+    await page.locator('[data-post-id="1"]').click();
+    const frame = page.frameLocator('iframe[title="Текст статьи"]');
+    await frame.getByText('Текст статьи 1', { exact: true }).click();
+    // Use a real Chromium keyboard event, not a synthetic DOM dispatch.
+    await page.keyboard.press('j');
+    await frame.getByText('Текст статьи 2', { exact: true }).click();
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('iframe[title="Текст статьи"]') &&
+      document.activeElement?.dataset.postId === '2');
+    assert.deepEqual(errors, []);
+  });
+}
+
+test('trusted number rates the read item, while typing inside embedded controls stays local', async t => {
+  const { page, faults, calls } = await setup(t, 390);
+  faults.form = true;
+  faults.detail = false;
+  await page.locator('[data-post-id="1"]').click();
+  const frame = page.frameLocator('iframe[title="Текст статьи"]');
+  const field = frame.getByRole('textbox');
+  await field.click();
+  await page.keyboard.type('j2');
+  assert.equal(await field.inputValue(), 'j2');
+  assert.deepEqual(calls.ratings, []);
+  await frame.getByText('Текст статьи 1', { exact: true }).click();
+  await Promise.all([page.waitForResponse(r => r.url().includes('/api/articles/1/rating')), page.keyboard.press('4')]);
+  assert.deepEqual(calls.ratings, [['articles/1/rating', 4]]);
+  await page.getByRole('button', { name: 'К списку' }).click();
+  await page.waitForFunction(() => document.activeElement?.dataset.postId === '1');
+});

@@ -474,12 +474,18 @@
       // repetition cost without jumping the active reader on every event.
     }, prior);
   });
-  function closeReader() {
+  function closeReader(restoreFocus = false) {
+    const id = sel?.article.id ?? opening;
     autoOpened = true;
     articleRequest?.abort();
     articleRequest = null;
     detailFailure = null;
     opening = sel = preview = readCandidate = null;
+    if (restoreFocus && id != null) tick().then(() => {
+      if (view !== 'read' || sel || opening != null) return;
+      const row = scroller?.querySelector('[data-post-id="' + id + '"]');
+      (row ?? finder)?.focus({ preventScroll: true });
+    });
   }
   async function open(id, fromDashboard = false, deliberate = true) {
     if (opening === id) return;
@@ -708,10 +714,10 @@
     if (e.target.closest('dialog')) return;
     if (e.key === 'Escape') {
       if (menu) menu = false;
-      else if (view === 'read') closeReader();
+      else if (view === 'read') closeReader(true);
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && e.code === 'KeyK') {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'KeyK') {
       e.preventDefault();
       menu = false;
       view = 'read';
@@ -989,7 +995,7 @@
           {@const shown = preview ?? a.user_rating}
           <div class="min-[1100px]:hidden"><Progress status={progress} /></div>
           <div class="reader-actions">
-            <button class="icon-btn" onclick={closeReader} aria-label="К списку">
+            <button class="icon-btn" onclick={() => closeReader(true)} aria-label="К списку">
               <Icon name="chevron_left" size={20} />
             </button>
             <span class="flex-1"></span>
@@ -1026,7 +1032,7 @@
                   <p class="my-2">{fastDetails(a.fast_reason)}</p>
                 </details>
               {/if}
-              <Reader feedId={a.feed_id} url={a.url} item={sel.item} title={a.title} {dark} />
+              <Reader feedId={a.feed_id} url={a.url} item={sel.item} title={a.title} {dark} onShortcut={keys} />
               <div class="post-rating">
                 <h2>Оцените пост</h2>
                 <div
