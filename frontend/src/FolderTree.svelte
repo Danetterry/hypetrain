@@ -1,6 +1,6 @@
 <script>
   import { tick } from 'svelte';
-  import { childPath, dropPosition, inBranch, siblings } from './folders.js';
+  import { childPath, dropPosition, inBranch, occupiedMoveTarget, siblings } from './folders.js';
   import { send } from './api.js';
   import { feedName } from './format.js';
   import FeedIcon from './FeedIcon.svelte';
@@ -87,6 +87,7 @@
   let before = $state('');
   let moveError = $state('');
   let dialog;
+  const conflict = $derived(moving ? occupiedMoveTarget(tree, moving.path, parent) : '');
   const canMove = $derived(!!revision && !busy && !rename && creating === null && !moving);
   const destinations = $derived(moving ? tree.paths.filter((path) => !inBranch(path, moving.path)) : []);
 
@@ -114,8 +115,9 @@
       return;
     }
     e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-    hover = { path: node?.path ?? '', zone, ...destination };
+    const blocked = occupiedMoveTarget(tree, drag.path, destination.parent);
+    e.dataTransfer.dropEffect = blocked ? 'none' : 'move';
+    hover = { path: node?.path ?? '', zone, blocked, ...destination };
   }
 
   function drop(e, node) {
@@ -136,6 +138,11 @@
 
   async function move({ path, revision }, { parent, before }) {
     if (busy) return;
+    const blocked = occupiedMoveTarget(tree, path, parent);
+    if (blocked) {
+      moveError = 'Папка «' + blocked + '» уже существует. Выберите другое место.';
+      return;
+    }
     const saved = childPath(parent, path.split('/').at(-1));
     busy = true;
     moveError = '';
@@ -158,8 +165,8 @@
 
 <div class="section-label mt-5 flex items-center justify-between" class:drag-header={!!drag}>
   {#if drag}
-    <button class="root-drop" class:over={hover?.zone === 'root'} ondragover={(e) => over(e, null)}
-      ondragleave={() => hover = null} ondrop={(e) => drop(e, null)}>В корень списка</button>
+    <button class="root-drop" class:over={hover?.zone === 'root' && !hover.blocked} ondragover={(e) => over(e, null)}
+      ondragleave={() => hover = null} ondrop={(e) => drop(e, null)}>{hover?.zone === 'root' && hover.blocked ? 'Имя занято в корне' : 'В корень списка'}</button>
   {:else}
     Фиды
     <div class="flex">
@@ -178,16 +185,20 @@
   {#if moving}
     <form class="modal-box grid gap-4" onsubmit={(e) => {
       e.preventDefault();
+      if (conflict) return;
       move(moving, { parent, before });
       dialog.close();
     }}>
       <h2 id="move-title" class="text-lg font-bold wrap-anywhere">Переместить «{moving.path}»</h2>
       <label>Куда
-        <select class="select w-full" bind:value={parent} onchange={() => before = ''}>
+        <select class="select w-full" bind:value={parent} aria-invalid={!!conflict} aria-describedby={conflict ? 'folder-move-conflict' : undefined} onchange={() => before = ''}>
           <option value="">В корень списка</option>
           {#each destinations as path}<option value={path}>{path}</option>{/each}
         </select>
       </label>
+      {#if conflict}
+        <p id="folder-move-conflict" role="alert" class="text-error wrap-anywhere">Папка «{conflict}» уже существует. Выберите другое место.</p>
+      {/if}
       <label>Положение
         <select class="select w-full" bind:value={before}>
           {#each siblings(tree, parent, moving.path) as peer}
@@ -198,7 +209,7 @@
       </label>
       <div class="flex justify-end gap-2">
         <button class="btn btn-ghost" type="button" onclick={() => dialog.close()}>Отмена</button>
-        <button class="btn btn-neutral" type="submit">Переместить</button>
+        <button class="btn btn-neutral" type="submit" disabled={!!conflict}>Переместить</button>
       </div>
     </form>
   {/if}
@@ -249,7 +260,7 @@
   {@const editing = rename?.path === node.path}
   <li>
     <div class="folder-row" class:selected={selected === key} role="presentation"
-      class:dragging={drag?.path === node.path} data-drop={hover?.path === node.path ? hover.zone : undefined}
+      class:dragging={drag?.path === node.path} data-drop={hover?.path === node.path ? hover.blocked ? 'conflict' : hover.zone : undefined}
       ondragover={(e) => over(e, node)} ondrop={(e) => drop(e, node)}
       ondragleave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) hover = null; }}>
       {#if populated}
@@ -266,7 +277,9 @@
           onclick={() => goSource(key)} onkeydown={(e) => { if (e.key === 'F2' && node.path) {e.preventDefault(); edit(node);} }}>
           <Icon name={folded || !populated ? 'folder' : 'folder_open'} size={18} />
           <span class="flex-1 truncate">{node.label}</span>
-          {#if hover?.path === node.path && hover.zone === 'inside'}
+          {#if hover?.path === node.path && hover.blocked}
+            <span class="text-sm">Имя занято</span>
+          {:else if hover?.path === node.path && hover.zone === 'inside'}
             <span class="text-sm">Внутрь</span>
           {:else}
             <span class="num">{node.count}</span>

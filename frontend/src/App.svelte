@@ -658,7 +658,16 @@
   function removeFolder(node) {
     const inside = (path) => path === node.path || path?.startsWith(node.path + '/');
     const populated = feeds.some((feed) => inside(feed.folder));
-    if (populated && !confirm(`Удалить папку «${node.path}» со всеми подпапками? Фиды перейдут в «Без папки», статьи сохранятся.`)) return;
+    const descendants = tree.paths.filter(p => p.startsWith(node.path + '/')).length;
+    if (populated || descendants) {
+      const details = [
+        descendants ? 'Вложенных папок: ' + descendants + '.' : '',
+        populated ? 'Фиды перейдут в «Без папки», статьи сохранятся.' : '',
+      ].filter(Boolean).join(' ');
+      if (!confirm('Удалить папку «' + node.path + '»' + (descendants ? ' со всеми подпапками' : '') + '? ' + details)) return;
+    }
+    // Keep the server's separate feed-removal consent false when the user
+    // approved only an empty hierarchy; a concurrently added feed is protected.
     act(async () => {
       await send('DELETE', '/folders', { path: node.path, confirmed: populated });
       addFeedForm?.renameFolder((path) => inside(path) ? '' : path);

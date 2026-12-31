@@ -749,6 +749,7 @@ button:enabled:active > .press-content {
 .feed-tree > .feed-item .feed-row { margin-left: 7px; }
 .folder-row .navi[draggable=true] { cursor: grab; }
 .feed-tree.reordering .folder-row .rename { display: none; }
+.folder-row[data-drop=conflict] { outline: 2px dashed var(--color-error); outline-offset: -2px; }
 .folder-row.dragging { opacity: .45; }
 .section-label.drag-header {
   position: sticky;

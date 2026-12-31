@@ -35,6 +35,12 @@ export function folderTree(paths, feeds) {
 export const inBranch = (path, root) => path === root || path.startsWith(root + '/');
 export const childPath = (parent, label) => parent ? parent + '/' + label : label;
 
+// A reorder inside the original parent is valid even though its path exists.
+export function occupiedMoveTarget(tree, path, parent) {
+  const target = childPath(parent, path.split('/').at(-1));
+  return target !== path && tree.nodes.has(target) ? target : '';
+}
+
 export function siblings(tree, parent, except) {
   const children = parent ? tree.nodes.get(parent)?.children ?? [] : tree.roots;
   return children.filter((n) => n.path && n.path !== except);
