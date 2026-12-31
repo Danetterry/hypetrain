@@ -17,7 +17,7 @@ async function setup(t, width) {
   const context = await browser.newContext({ viewport: { width, height: 844 }, reducedMotion: 'reduce', hasTouch: width < 500 });
   t.after(() => context.close());
   const page = await context.newPage();
-  const faults = { search: true, detail: true, form: false };
+  const faults = { search: true, detail: true, form: false, malformed: false };
   const calls = { stats: 0, search: 0, detail: 0, ratings: [] };
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -34,6 +34,7 @@ async function setup(t, width) {
       const id = Number(key.split('/')[1]);
       if (id === 2) {
         calls.detail++;
+        if (faults.malformed) return route.fulfill({ status: 200, contentType: 'application/json', body: 'UPSTREAM_DEBUG_DATA' });
         if (faults.detail) return route.fulfill({ status: 503, body: 'Тест: статья временно недоступна' });
       }
       return route.fulfill({ json: { article: stories[id - 1], item: faults.form
@@ -123,4 +124,18 @@ test('trusted number rates the read item, while typing inside embedded controls 
   assert.deepEqual(calls.ratings, [['articles/1/rating', 4]]);
   await page.getByRole('button', { name: 'К списку' }).click();
   await page.waitForFunction(() => document.activeElement?.dataset.postId === '1');
+});
+
+test('malformed upstream JSON has a readable retry action without exposing raw data', async t => {
+  const { page, faults, calls, errors } = await setup(t, 390);
+  faults.detail = false; faults.malformed = true;
+  await page.locator('[data-post-id="2"]').click();
+  const alert = page.getByRole('alert');
+  await alert.filter({ hasText: 'некорректный JSON' }).waitFor();
+  assert.doesNotMatch(await alert.innerText(), /UPSTREAM_DEBUG_DATA|SyntaxError/);
+  faults.malformed = false;
+  await alert.getByRole('button', { name: 'Повторить открытие' }).click();
+  await page.frameLocator('iframe[title="Текст статьи"]').getByText('Текст статьи 2', { exact: true }).waitFor();
+  assert.equal(calls.detail, 2);
+  assert.deepEqual(errors, []);
 });
