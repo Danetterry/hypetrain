@@ -11,7 +11,7 @@ before(async () => {
 });
 after(async () => { await browser?.close(); await server?.close(); });
 for (const width of [1440, 390]) {
-  for (const scenario of ['cancel', 'retry']) test(width + 'px: preview ' + scenario, async t => {
+  for (const scenario of ['cancel', 'retry']) test(width + 'px: preview ' + scenario, { timeout: 15000 }, async t => {
     const ctx = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: width < 500, reducedMotion: 'reduce' });
     t.after(() => ctx.close());
     const p = await ctx.newPage();

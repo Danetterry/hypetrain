@@ -205,15 +205,25 @@
   let progress = $state(null);
   const busy = $derived(progress?.running || progress?.pulling);
   let polling = false;
+  // /stats and /progress both carry this snapshot. Never let the response to
+  // an earlier request rewind the bar (or hide a newly started job).
+  let nextProgressRequest = 0, lastProgressRequest = 0;
+  function acceptProgress(snapshot, sequence) {
+    if (!snapshot || sequence <= lastProgressRequest) return false;
+    lastProgressRequest = sequence;
+    progress = snapshot;
+    return true;
+  }
   async function poll() {
     if (polling) return;
     polling = true;
+    const sequence = ++nextProgressRequest;
     try {
       const status = await api('/progress');
       const completed = busy && !status.running && !status.pulling;
-      progress = status;
+      const applied = acceptProgress(status, sequence);
       delete failures['Прогресс'];
-      if (completed) await load();
+      if (applied && completed) await load();
     } catch (e) {
       failures['Прогресс'] = e.message;
     } finally {
@@ -328,6 +338,7 @@
   }
   async function load(manual = false) {
     const id = ++refreshId;
+    const progressSequence = ++nextProgressRequest;
     if (manual) {
       void flushImpressions();
       session = sessionID();
@@ -342,7 +353,7 @@
           if (stats?.running && !data.running && !data.runs?.[0]?.error && !data.job_error)
             notify('Обработка завершена');
           stats = data;
-          if (!polling && data.progress) progress = data.progress;
+          acceptProgress(data.progress, progressSequence);
         },
       ],
       ['Папки', '/folders?tree=1', applyFolders],
