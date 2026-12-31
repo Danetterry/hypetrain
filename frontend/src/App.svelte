@@ -342,7 +342,7 @@
     if (!force && (readerFlight || Date.now() - lastReaderRefresh < 2500)) return;
     return refreshReader(false, force);
   }
-  async function load(manual = false) {
+  async function load(manual = false, replaceReader = false) {
     const id = ++refreshId;
     const progressSequence = ++nextProgressRequest;
     if (manual) {
@@ -376,7 +376,7 @@
         },
       ]);
     }
-    const readerLoad = refreshReader(view !== 'read');
+    const readerLoad = refreshReader(view !== 'read', replaceReader);
     await Promise.all([readerLoad, ...resources.map(async ([name, path, apply]) => {
         try {
           const data = await api(path);
@@ -454,7 +454,7 @@
 
   let reader = $state();
   let opening = $state(null);
-  let articleRequest;
+  let articleRequest, articleRequestFeed;
   let detailFailure = $state(null);
   let readCandidate = $state(null);
   const sentReads = new Map();
@@ -480,13 +480,17 @@
       // repetition cost without jumping the active reader on every event.
     }, prior);
   });
+  function cancelArticleRequest() {
+    articleRequest?.abort();
+    articleRequest = articleRequestFeed = null;
+    opening = null;
+  }
   function closeReader(restoreFocus = false) {
     const id = sel?.article.id ?? opening;
     autoOpened = true;
-    articleRequest?.abort();
-    articleRequest = null;
+    cancelArticleRequest();
     detailFailure = null;
-    opening = sel = preview = readCandidate = null;
+    sel = preview = readCandidate = null;
     if (restoreFocus && id != null) tick().then(() => {
       if (view !== 'read' || sel || opening != null) return;
       const row = scroller?.querySelector('[data-post-id="' + id + '"]');
@@ -500,6 +504,7 @@
     const controller = new AbortController();
     articleRequest = controller;
     const match = (fromDashboard ? articles : list).find((a) => a.id === id);
+    articleRequestFeed = match?.feed_id;
     const fromSession = !fromDashboard && tracking && match?.position ? slate : '';
     if (fromSession && online) track(id);
     opening = id;
@@ -518,10 +523,11 @@
       if (reader) reader.scrollTop = 0;
     } catch (e) {
       if (!controller.signal.aborted && view === 'read')
-        detailFailure = { id, fromDashboard, deliberate, title: match?.title, message: e.message, missing: e.status === 404 };
+        detailFailure = { id, fromDashboard, deliberate, feedId: match?.feed_id,
+          title: match?.title, message: e.message, missing: e.status === 404 };
     } finally {
       if (articleRequest === controller) {
-        articleRequest = null;
+        articleRequest = articleRequestFeed = null;
         opening = null;
       }
     }
@@ -588,11 +594,24 @@
     confirm(`Удалить ${f.route} вместе со статьями?`) &&
     act(async () => {
       await send('DELETE', '/feeds/' + f.id);
-      if (sel?.article.feed_id === f.id) closeReader();
-      if (source === f.id || (source === 'folder:' && tree.nodes.get('')?.members.length === 1)) source = 'all';
-      if (view === 'add' && editing?.id === f.id) goSource('all');
+      // After a successful deletion, invalidate only reads belonging to this
+      // feed. Do not cancel a newer article request for a surviving feed.
+      if (articleRequestFeed === f.id) cancelArticleRequest();
+      if (detailFailure?.feedId === f.id) detailFailure = null;
+      if (sel?.article.feed_id === f.id) {
+        autoOpened = true;
+        sel = preview = readCandidate = null;
+      }
+      // The server confirmed deletion. Remove these rows immediately and
+      // replace any pending pre-deletion slate; coalescing it would restore
+      // stale buttons until the next background refresh.
+      feeds = feeds.filter(feed => feed.id !== f.id);
+      articles = articles.filter(a => a.feed_id !== f.id);
+      scoped = scoped.filter(a => a.feed_id !== f.id);
+      if (source === f.id || (source === 'folder:' && !tree.nodes.get('')?.members.length) ||
+          (view === 'add' && editing?.id === f.id)) goSource('all');
       notify('Фид удалён');
-      load();
+      load(false, true);
     });
   function discardConfig() {
     if (!dirty || pending['Настройки']) return;
@@ -777,7 +796,9 @@
   // j / k walk the list like Feedbin, 1–5 rate the open article, Ctrl K jumps to search
 
   function keys(e) {
-    if (e.target.closest('dialog')) return;
+    // Focus can fall back to the body when a modal's active button becomes
+    // disabled. Escape must still belong to the modal, not the mobile menu.
+    if (e.target.closest('dialog') || document.querySelector('dialog:modal')) return;
     if (e.key === 'Escape') {
       if (menu) menu = false;
       else if (view === 'read') closeReader(true);

@@ -90,6 +90,13 @@
   const conflict = $derived(moving ? occupiedMoveTarget(tree, moving.path, parent) : '');
   const canMove = $derived(!!revision && !busy && !rename && creating === null && !moving);
   const destinations = $derived(moving ? tree.paths.filter((path) => !inBranch(path, moving.path)) : []);
+  const missingParent = $derived(!!moving && !!parent && !destinations.includes(parent));
+  const missingBefore = $derived(!!moving && !!before && !siblings(tree, parent, moving.path).some(n => n.path === before));
+  const invalidMove = $derived(!moving ? '' : !tree.nodes.has(moving.path)
+    ? 'Исходная папка больше не существует. Закройте окно и выберите её заново.'
+    : missingParent ? 'Папка назначения больше не существует. Выберите другое место.'
+    : missingBefore ? 'Выбранное положение больше недоступно. Выберите новое.' : '');
+
 
   function startDrag(e, node) {
     if (!canMove || !node.path) return e.preventDefault();
@@ -151,14 +158,30 @@
       const remap = (p) => inBranch(p, path) ? saved + p.slice(path.length) : p;
       collapsed = collapsed.map(remap).filter((p) => !saved.startsWith(p + '/'));
       onChange(path, saved, remap, result);
-      await tick();
-      focusFolder(saved);
+      if (!moving) await tick().then(() => focusFolder(saved));
+      return saved;
     } catch (e) {
       moveError = e.message;
       // A failed response may also mean another editor changed the tree.
       await reload();
+      return null;
     } finally {
       busy = false;
+    }
+  }
+  async function submitMove(e) {
+    e.preventDefault();
+    if (busy || conflict || invalidMove || !moving) return;
+    const path = moving.path;
+    const saved = await move(moving, { parent, before });
+    if (saved != null) {
+      dialog.close();
+      await tick();
+      focusFolder(saved);
+    } else if (moving?.path === path) {
+      // Retry only on the user's explicit submit, using the fresh tree's
+      // revision. Missing destinations are never converted to root silently.
+      moving.revision = revision;
     }
   }
 </script>
@@ -180,18 +203,18 @@
     </div>
   {/if}
 </div>
-{#if moveError}<p class="px-3 pb-2 text-sm text-error" role="alert">{moveError}</p>{/if}
-<dialog class="modal" bind:this={dialog} aria-labelledby="move-title" onclose={() => moving = null}>
+{#if moveError && !moving}<p class="px-3 pb-2 text-sm text-error" role="alert">{moveError}</p>{/if}
+<dialog class="modal" bind:this={dialog} aria-labelledby="move-title"
+  oncancel={e => { if (busy) e.preventDefault(); }}
+  onclose={() => { moving = null; moveError = ''; }}>
   {#if moving}
-    <form class="modal-box grid gap-4" onsubmit={(e) => {
-      e.preventDefault();
-      if (conflict) return;
-      move(moving, { parent, before });
-      dialog.close();
-    }}>
+    <form class="modal-box grid gap-4" onsubmit={submitMove} aria-busy={busy}>
       <h2 id="move-title" class="text-lg font-bold wrap-anywhere">Переместить «{moving.path}»</h2>
       <label>Куда
-        <select class="select w-full" bind:value={parent} aria-invalid={!!conflict} aria-describedby={conflict ? 'folder-move-conflict' : undefined} onchange={() => before = ''}>
+        <select class="select w-full" bind:value={parent} disabled={busy}
+          aria-invalid={!!(conflict || missingParent)} aria-describedby={conflict ? 'folder-move-conflict' : invalidMove ? 'folder-move-invalid' : undefined}
+          onchange={() => { before = ''; moveError = ''; }}>
+          {#if missingParent}<option value={parent} disabled>{parent} (недоступна)</option>{/if}
           <option value="">В корень списка</option>
           {#each destinations as path}<option value={path}>{path}</option>{/each}
         </select>
@@ -200,16 +223,21 @@
         <p id="folder-move-conflict" role="alert" class="text-error wrap-anywhere">Папка «{conflict}» уже существует. Выберите другое место.</p>
       {/if}
       <label>Положение
-        <select class="select w-full" bind:value={before}>
+        <select class="select w-full" bind:value={before} disabled={busy || missingParent}
+          aria-invalid={missingBefore} aria-describedby={missingBefore ? 'folder-move-invalid' : undefined}
+          onchange={() => moveError = ''}>
+          {#if missingBefore}<option value={before} disabled>{before} (недоступно)</option>{/if}
           {#each siblings(tree, parent, moving.path) as peer}
             <option value={peer.path}>Перед «{peer.label}»</option>
           {/each}
           <option value="">В конец</option>
         </select>
       </label>
+      {#if invalidMove}<p id="folder-move-invalid" role="alert" class="text-error wrap-anywhere">{invalidMove}</p>{/if}
+      {#if moveError}<p role="alert" class="text-error wrap-anywhere">{moveError}</p>{/if}
       <div class="flex justify-end gap-2">
-        <button class="btn btn-ghost" type="button" onclick={() => dialog.close()}>Отмена</button>
-        <button class="btn btn-neutral" type="submit" disabled={!!conflict}>Переместить</button>
+        <button class="btn btn-ghost" type="button" disabled={busy} onclick={() => dialog.close()}>Отмена</button>
+        <button class="btn btn-neutral" type="submit" disabled={busy || !!conflict || !!invalidMove}>{busy ? 'Перемещение…' : 'Переместить'}</button>
       </div>
     </form>
   {/if}

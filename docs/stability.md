@@ -97,3 +97,17 @@ server reorders the list. The displayed article is not automatically replaced.
 While one rating is being saved, the next article can already be read, but
 its score control is marked unavailable until that write completes. No local
 or synthetic rating is recorded, and the server remains authoritative.
+
+### Concurrent subscription removal
+
+A confirmed feed deletion removes its cached rows and supersedes any list
+response sampled before the deletion. Only pending article reads for that
+feed are cancelled; unrelated article reads and the unassigned collection
+are preserved. No rows are erased optimistically before the server confirms.
+
+### Recoverable folder moves
+
+The keyboard/touch move dialog remains open until the server confirms the
+mutation. A revision conflict reloads the tree and preserves the selected
+destination and order for an explicit retry. If a source, destination or
+anchor disappears, no stale retry or silent move-to-root is permitted.
